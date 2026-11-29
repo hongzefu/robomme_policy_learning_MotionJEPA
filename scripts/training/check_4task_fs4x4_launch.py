@@ -1,7 +1,7 @@
-"""G3 启动合同：4task modulation 帧记忆每帧 4×4（1127 计划第四节第 5 条、第五节 G3）。
+"""G3 启动合同：4task modulation 帧记忆每帧 4×4（1127 计划第四节第 5 条、第五节 G3；1128 计划一′ G3 加 2048/4096）。
 
 用法：
-  JAX_PLATFORMS=cpu uv run --no-sync python scripts/training/check_4task_fs4x4_launch.py --budget 512|1024 \
+  JAX_PLATFORMS=cpu uv run --no-sync python scripts/training/check_4task_fs4x4_launch.py --budget 512|1024|2048|4096 \
       [--store <framesamp-4x4 根>] [--skip-dataset] [--runner <runner 路径>] [--repo <仓库根>]
 
 判定行（stdout 最后一行）：
@@ -10,15 +10,16 @@
 
 检查项：
   ① YAML：A（32frame-4x4）相对 perceptual-framesamp-modul-8frame-8x8.yaml 只差 token_per_image（16 对 64）与注释；
-     B（64frame-4x4）相对 A 只差 budget（1024 对 512）与注释；本 budget 的 yaml：budget 一致、
-     budget // token_per_image ∈ {32, 64} 且整除、motion 节缺省（关闭态）；
+     B（64frame-4x4）相对 A 只差 budget（1024 对 512）与注释；budget 2048/4096 时另核
+     C（128frame-4x4）/ D（256frame-4x4）相对 A 只差 budget 与注释（1128 计划〇第 2 条）；本 budget 的 yaml：budget 一致、
+     budget // token_per_image ∈ {32, 64, 128, 256} 且整除、motion 节缺省（关闭态）；
   ② runner（--dry-run，不写任何东西）：钉死的 HC_SHA 等于 yaml 文件字节 sha256；TRAIN_ARGS 与期望列表逐项相等
      （训练配置 mme_vla_suite_b128_80k、--num_train_steps=50001、--dataset-path <DS>/framesamp-4x4、
      --model.history-config <本 yaml>，不得有任何额外覆盖）；冒烟 dry-run 只差 run 名与 20 步；
   ③ 训练配置 mme_vla_suite_b128_80k：batch 128、warmup 5000、peak = decay = 5e-5、EMA 0.999、save_interval 5000、FSDP 8；
   ④ 帧表 meta：layout framesamp-4x4-v1、status verified、num_rows 1192918、manifest_sha256 = runner 的 MANIFEST_ID；
   ⑤ runner 打印的 MMEVLA_FRAMESAMP_SOURCE（目录）与 MMEVLA_FRAMESAMP_MANIFEST（文件）存在；
-  ⑥ 未给 --skip-dataset：CPU 上实例化 FrameSampDataset 取 1 个样本，核帧数 32/64、每帧 16 token。
+  ⑥ 未给 --skip-dataset：CPU 上实例化 FrameSampDataset 取 1 个样本，核帧数 32/64/128/256、每帧 16 token。
 """
 
 from __future__ import annotations
@@ -40,10 +41,14 @@ YAML_REL = pathlib.Path("src/mme_vla_suite/models/config/robomme")
 BASE_8X8 = "perceptual-framesamp-modul-8frame-8x8.yaml"
 YAML_A = "perceptual-framesamp-modul-32frame-4x4.yaml"
 YAML_B = "perceptual-framesamp-modul-64frame-4x4.yaml"
-YAML_OF = {512: YAML_A, 1024: YAML_B}
-FRAMES_OF = {512: 32, 1024: 64}
-RUN_OF = {512: "v2-1600ep-m32x4x4-modul-b128-50k", 1024: "v2-1600ep-m64x4x4-modul-b128-50k"}
-SMOKE_RUN_OF = {512: "fs4a-smoke20", 1024: "fs4b-smoke20"}
+YAML_C = "perceptual-framesamp-modul-128frame-4x4.yaml"   # 1128 计划 C 组（2048）
+YAML_D = "perceptual-framesamp-modul-256frame-4x4.yaml"   # 1128 计划 D 组（4096）
+YAML_OF = {512: YAML_A, 1024: YAML_B, 2048: YAML_C, 4096: YAML_D}
+FRAMES_OF = {512: 32, 1024: 64, 2048: 128, 4096: 256}
+RUN_OF = {512: "v2-1600ep-m32x4x4-modul-b128-50k", 1024: "v2-1600ep-m64x4x4-modul-b128-50k",
+          2048: "v2-1600ep-m128x4x4-modul-b128-50k", 4096: "v2-1600ep-m256x4x4-modul-b128-50k"}
+SMOKE_RUN_OF = {512: "fs4a-smoke20", 1024: "fs4b-smoke20", 2048: "fs4c-smoke20", 4096: "fs4d-smoke20"}
+CD_LABEL = {2048: "C", 4096: "D"}
 TOKEN_PER_IMAGE = 16
 TRAIN_CONFIG = "mme_vla_suite_b128_80k"
 STEPS = 50001
@@ -120,12 +125,23 @@ def check_yamls(c: Contract, yaml_dir: pathlib.Path, budget: int) -> pathlib.Pat
     c.need(da.get("budget") == 512, f"yaml_A_budget={da.get('budget')}")
     c.need(_line_diff_only(b, a, "budget"), "yaml_B_vs_A_line_diff_not_only_budget")
     sel = yaml_dir / YAML_OF[budget]
-    ds = da if budget == 512 else db
+    if budget in CD_LABEL:
+        # 1128 计划 C/D：相对 32frame-4x4（A）只允许 budget 与注释不同
+        lab = CD_LABEL[budget]
+        if not c.need(sel.is_file(), f"yaml_missing:{sel.name}"):
+            return None
+        dsel = _yaml_dict(sel)
+        d_c = _diff_keys(dsel, da)
+        c.need(set(d_c) == {"budget"}, f"yaml_{lab}_vs_A_diff={d_c}")
+        c.need(_line_diff_only(sel, a, "budget"), f"yaml_{lab}_vs_A_line_diff_not_only_budget")
+        ds = dsel
+    else:
+        ds = da if budget == 512 else db
     yb, tpi, nv = ds.get("budget"), ds.get("token_per_image"), ds.get("num_views")
     c.need(yb == budget, f"yaml_budget={yb}!={budget}")
     c.need(tpi == TOKEN_PER_IMAGE and nv == 1, f"token_per_image/num_views={tpi}/{nv}")
     ok_div = isinstance(yb, int) and isinstance(tpi, int) and tpi > 0 and yb % tpi == 0
-    c.need(ok_div and yb // tpi in (32, 64) and yb // tpi == FRAMES_OF[budget],
+    c.need(ok_div and yb // tpi in (32, 64, 128, 256) and yb // tpi == FRAMES_OF[budget],
            f"budget_not_divisible_or_frames:{yb}//{tpi}")
     c.need("motion" not in ds, "yaml_has_motion_section")
     c.need(ds.get("integration_type") == "modulation" and ds.get("memory_token_dim") == 1024,
@@ -245,7 +261,7 @@ def check_dataset(c: Contract, store: pathlib.Path, yaml_path: pathlib.Path, bud
 
 def main(argv=None, *, train_config_getter=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--budget", type=int, required=True, choices=(512, 1024))
+    ap.add_argument("--budget", type=int, required=True, choices=(512, 1024, 2048, 4096))
     ap.add_argument("--store", default=None, help="framesamp-4x4 根（缺省 runner 的 --dataset-path）")
     ap.add_argument("--skip-dataset", action="store_true", help="不在 CPU 上实例化 FrameSampDataset")
     ap.add_argument("--repo", default=str(REPO_DEFAULT), help="读 yaml 的仓库根（缺省本脚本所在仓库）")

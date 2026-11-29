@@ -6,6 +6,8 @@
 #   RUN_NAME 只接受：
 #     v2-1600ep-m32x4x4-modul-b128-50k（预算 512）→ HongzeFu/robomme-vla-4task-modul-m32x4x4-50k-v1
 #     v2-1600ep-m64x4x4-modul-b128-50k（预算 1024）→ HongzeFu/robomme-vla-4task-modul-m64x4x4-50k-v1
+#     v2-1600ep-m128x4x4-modul-b128-50k（预算 2048，1128 计划 C 组）→ HongzeFu/robomme-vla-4task-modul-m128x4x4-50k-v1
+#     v2-1600ep-m256x4x4-modul-b128-50k（预算 4096，1128 计划 D 组）→ HongzeFu/robomme-vla-4task-modul-m256x4x4-50k-v1
 # 以 run_e2eenc_ckpt_export.sh（v18）为底，骨架照抄：硬链接 stage、不打 tar、上传前 / 读回后两遍独立 sha256 逐行 diff、
 #   源侧第三遍 sha256 证明硬链接未改原件；落盘判据 <step>/_CHECKPOINT_METADATA 在且同号 orbax tmp 目录不在；
 #   每份完成写 logs/verified/<step>.done 可整脚本重跑续传；step 读回校验通过即删 $VERIFY/<step> 检验副本
@@ -20,20 +22,24 @@
 #   4. 末行判定改为 HF_VERIFY=PASS objects=<n> bytes=<n> mismatches=0（n 为本轮逐文件读回校验过的对象数与字节数，
 #      并与 bucket info 的 total_files 对照），随后打印 INC_END；任何 sha 不一致即退出非零（mismatches 只可能为 0 才打印 PASS）；
 #   5. --dry-run：只做本地预检并打印将执行的步骤与命令，不调 hf、不写任何文件；
-#   6. 正式运行要求脚本位于主检出（不用 worktree 里的脚本跑主数据）。
+#   6. 正式运行要求脚本位于主检出（不用 worktree 里的脚本跑主数据）；
+#   7. （1128 计划）末尾 bucket total_files == 校验对象数 的核对改为有限重试：最多 10 次、间隔 30 s，
+#      每次重新 hf buckets info（远端计数有延迟），仍不等才 FAIL；上传与 sha 校验逻辑不变。
 # 测试钩子（仅单测用，正式运行不设）：FS4X4_EXPORT_FAKE_HF=<假 hf 可执行文件> 时 hf 与 bucket_stat 改调它；
-#   另可覆盖 SRC、EXPORT_ROOT、TRAIN_LOG、FS4X4_EXPORT_STEPS（空格分隔）、POLL_S。
+#   另可覆盖 SRC、EXPORT_ROOT、TRAIN_LOG、FS4X4_EXPORT_STEPS（空格分隔）、POLL_S、FS4X4_EXPORT_COUNT_RETRY_S（计数重试间隔）。
 # 不删任何本地 ckpt、不删桶。
 set -euo pipefail
 
-usage() { echo "用法: $0 <v2-1600ep-m32x4x4-modul-b128-50k|v2-1600ep-m64x4x4-modul-b128-50k> [--dry-run]" >&2; exit 2; }
+usage() { echo "用法: $0 <v2-1600ep-m32x4x4-modul-b128-50k|v2-1600ep-m64x4x4-modul-b128-50k|v2-1600ep-m128x4x4-modul-b128-50k|v2-1600ep-m256x4x4-modul-b128-50k> [--dry-run]" >&2; exit 2; }
 RUN_NAME="${1:-}"; [ -n "$RUN_NAME" ] || usage
 DRY=0
 if [ $# -eq 2 ]; then [ "$2" = "--dry-run" ] || usage; DRY=1; elif [ $# -ne 1 ]; then usage; fi
 case "$RUN_NAME" in
   v2-1600ep-m32x4x4-modul-b128-50k) BUCKET_ID="HongzeFu/robomme-vla-4task-modul-m32x4x4-50k-v1" ;;
   v2-1600ep-m64x4x4-modul-b128-50k) BUCKET_ID="HongzeFu/robomme-vla-4task-modul-m64x4x4-50k-v1" ;;
-  *) echo "错误: RUN_NAME 只接受两个正式 run，收到 $RUN_NAME" >&2; exit 2 ;;
+  v2-1600ep-m128x4x4-modul-b128-50k) BUCKET_ID="HongzeFu/robomme-vla-4task-modul-m128x4x4-50k-v1" ;;
+  v2-1600ep-m256x4x4-modul-b128-50k) BUCKET_ID="HongzeFu/robomme-vla-4task-modul-m256x4x4-50k-v1" ;;
+  *) echo "错误: RUN_NAME 只接受四个正式 run，收到 $RUN_NAME" >&2; exit 2 ;;
 esac
 
 MAIN=/scratch/hongze/robomme_policy_learning_MotionJEPA
@@ -57,6 +63,8 @@ NPROC=48
 if [ -n "${FS4X4_EXPORT_STEPS:-}" ]; then read -r -a STEPS <<< "$FS4X4_EXPORT_STEPS"
 else STEPS=(5000 10000 15000 20000 25000 30000 35000 40000 45000 50000); fi
 POLL_S="${POLL_S:-300}"
+COUNT_RETRY_N=10
+COUNT_RETRY_S="${FS4X4_EXPORT_COUNT_RETRY_S:-30}"
 HF_BIN=/scratch/hongze/MotionJEPA/.venv/bin/hf
 
 # 缓存与凭据：HF_HOME 指向 HongzeFu 令牌所在目录（/scratch/hongze/.cache 下），禁止覆盖 HOME
@@ -152,7 +160,7 @@ if [ "$DRY" = 1 ]; then
     echo "  阶段1 step=$step [$st]: 等落盘（每 ${POLL_S}s；训练日志出现 EXIT_CODE= 仍未落盘即报错）→ 硬链接 stage → sha256 → hf sync $STAGE/$step $BUCKET/$step → hf sync $BUCKET/$step $VERIFY/$step → sha256 diff → 源侧 sha256 diff → 删 $VERIFY/$step"
   done
   echo "  阶段2: run 根非 step 目录逐个同上；平文件 hf buckets cp 上传 + 读回 + sha256 diff"
-  echo "  末行: HF_VERIFY=PASS objects=<n> bytes=<n> mismatches=0（对照 bucket info total_files）→ INC_END"
+  echo "  末行: HF_VERIFY=PASS objects=<n> bytes=<n> mismatches=0（对照 bucket info total_files，至多 ${COUNT_RETRY_N} 次、间隔 ${COUNT_RETRY_S}s）→ INC_END"
   echo "FS4X4_EXPORT_DRY=DONE"
   exit 0
 fi
@@ -222,10 +230,16 @@ NDONE=$(find "$EXPORT_ROOT/logs/verified" -name '*.done' | wc -l)
 [ "$NDONE" = "${#STEPS[@]}" ] || { echo "错误: 已校验份数 $NDONE != ${#STEPS[@]}"; echo "HF_VERIFY=FAIL ckpts=$NDONE"; exit 1; }
 # 对象数 / 字节数：本轮各 step、非 step 目录与平文件的逐文件校验计数之和（logs/counts/*.tsv，续传时含先前已校验的份）
 read -r objects bytes < <( cat "$COUNTS"/*.tsv | awk -F'\t' '{o+=$1; b+=$2} END{print o+0, b+0}' )
-remote_files="$(bucket_stat total_files)"
+# 远端 total_files 有延迟：有限重试（每次重新 hf buckets info），仍不等才 FAIL
+for count_try in $(seq 1 "$COUNT_RETRY_N"); do
+  remote_files="$(bucket_stat total_files)"
+  [ "$remote_files" = "$objects" ] && break
+  echo "  bucket total_files=$remote_files != 校验对象数 $objects（第 $count_try/$COUNT_RETRY_N 次）"
+  [ "$count_try" -lt "$COUNT_RETRY_N" ] && sleep "$COUNT_RETRY_S"
+done
 remote_size="$(bucket_stat size)"
-echo "  bucket info: total_files=$remote_files size=$remote_size；本地校验 objects=$objects bytes=$bytes"
-[ "$remote_files" = "$objects" ] || { echo "错误: bucket total_files=$remote_files != 校验对象数 $objects"; echo "HF_VERIFY=FAIL objects=$objects remote_files=$remote_files"; exit 1; }
+echo "  bucket info: total_files=$remote_files size=$remote_size；本地校验 objects=$objects bytes=$bytes（核对第 $count_try 次）"
+[ "$remote_files" = "$objects" ] || { echo "错误: bucket total_files=$remote_files != 校验对象数 $objects（${COUNT_RETRY_N} 次重试后）"; echo "HF_VERIFY=FAIL objects=$objects remote_files=$remote_files"; exit 1; }
 echo "全部完成 ckpts=$NDONE"
 echo "HF_VERIFY=PASS objects=$objects bytes=$bytes mismatches=0"
 if [ -d "$VERIFY" ]; then

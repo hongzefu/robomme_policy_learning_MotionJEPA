@@ -8,6 +8,10 @@
      非 dry-run 下不允许 FS4X4_CHAIN_STORE；未知 --from 与非 40 位 sha 被拒；
   ③ 上传包装器：RUN_NAME 白名单与 bucket 映射、--dry-run 不调 hf；假 hf 夹具下两份 step + run 根文件全流程
      打印 HF_VERIFY=PASS objects=<n> bytes=<n> mismatches=0 与 INC_END、源 ckpt 不被删；读回篡改即 FAIL；私有桶即拒。
+  ④ 1128 计划 S5（--set cd）：dry-run 步骤 preflight→g4_2048→g4_4096→g5_2048→g5_4096→train_2048→train_4096→
+     eval_pairs_cd→summary_cd，评估在两训之后、命令带 --set cd、汇总 JSON 落 jobs/fs4x4-1128；A/B 标记齐全时
+     --set cd --from eval_pairs_cd 必须 FAIL；strace 证明 --set cd --dry-run 不访问 jobs/fs4x4-1127；
+     上传包装器 C/D 桶映射与末尾 total_files 计数有限重试（假 hf 第 1 次不等、第 2 次相等 → PASS；一直不等 → FAIL）。
 """
 from __future__ import annotations
 
@@ -27,7 +31,8 @@ STEPS = ["preflight", "g4_512", "g4_1024", "g5", "train_512", "train_1024", "eva
 FORMAL = {"512": "v2-1600ep-m32x4x4-modul-b128-50k", "1024": "v2-1600ep-m64x4x4-modul-b128-50k"}
 SMOKE = {"512": "fs4a-smoke20", "1024": "fs4b-smoke20"}
 CKPTS = [str(5000 * i) for i in range(1, 11)]
-CLEAN = ("FS4X4_CHAIN_STORE", "FS4X4_EXPORT_FAKE_HF", "FS4X4_EXPORT_STEPS", "SRC", "EXPORT_ROOT", "TRAIN_LOG", "POLL_S")
+CLEAN = ("FS4X4_CHAIN_STORE", "FS4X4_EXPORT_FAKE_HF", "FS4X4_EXPORT_STEPS", "SRC", "EXPORT_ROOT", "TRAIN_LOG", "POLL_S",
+         "FS4X4_EXPORT_COUNT_RETRY_S", "FAKE_STALE_TOKENS")
 
 
 def run(cmd, env_extra=None, timeout=120):
@@ -87,8 +92,8 @@ def make_run(store: pathlib.Path, run_name: str, ckpts, exit_code=0):
     (logs / f"{run_name}.log").write_text(f"FS4X4_TRAIN=PASS run={run_name}\nEXIT_CODE={exit_code}\n")
 
 
-def marker(store: pathlib.Path, step: str, line: str = ""):
-    st = store / "jobs/fs4x4-1127/chain-state"
+def marker(store: pathlib.Path, step: str, line: str = "", jobs: str = "fs4x4-1127"):
+    st = store / "jobs" / jobs / "chain-state"
     st.mkdir(parents=True, exist_ok=True)
     (st / f"{step}.pass").write_text(f"step={step} beta={BETA}\n{line}\n")
 
@@ -159,6 +164,8 @@ case "$1 ${2:-}" in
     d="$B/$3"
     n=$(find "$d" -type f | wc -l); s=$(find "$d" -type f -printf '%s\n' | awk '{s+=$1} END{print s+0}')
     priv=false; [ -f "$d.private" ] && priv=true
+    if [ -n "${FAKE_STALE_TOKENS:-}" ] && [ "$n" -gt 0 ]; then
+      k=$(cat "$FAKE_STALE_TOKENS"); if [ "$k" -gt 0 ]; then n=$((n - 1)); echo $((k - 1)) > "$FAKE_STALE_TOKENS"; fi; fi
     printf '{"id": "%s", "private": %s, "size": %s, "total_files": %s}\n' "$3" "$priv" "$s" "$n" ;;
   "buckets cp") src=$(map "$3"); dst=$(map "$4"); mkdir -p "$(dirname "$dst")"; cp "$src" "$dst"
     [ -n "${FAKE_CORRUPT:-}" ] && [[ "$3" == hf://* ]] && [[ "$dst" == *"$FAKE_CORRUPT"* ]] && echo x >> "$dst"; true ;;
@@ -237,3 +244,193 @@ def test_export_private_bucket_refused(tmp_path):
     (buckets / "HongzeFu/robomme-vla-4task-modul-m64x4x4-50k-v1.private").write_text("")
     r = run(["bash", str(EXPORT), FORMAL["1024"]], env)
     assert r.returncode != 0 and "private=true" in r.stdout
+
+
+# ---------------- ④ 1128 C/D（--set cd）----------------
+STEPS_CD = ["preflight", "g4_2048", "g4_4096", "g5_2048", "g5_4096", "train_2048", "train_4096", "eval_pairs_cd", "summary_cd"]
+FORMAL_CD = {"2048": "v2-1600ep-m128x4x4-modul-b128-50k", "4096": "v2-1600ep-m256x4x4-modul-b128-50k"}
+SMOKE_CD = {"2048": "fs4c-smoke20", "4096": "fs4d-smoke20"}
+
+
+def full_fixture_cd_until(store, last):
+    order = STEPS_CD[1:]
+    for s in order[: order.index(last) + 1]:
+        if s.startswith("g4_"):
+            make_run(store, SMOKE_CD[s[3:]], ["19"]); marker(store, s, jobs="fs4x4-1128")
+        elif s.startswith("train_"):
+            make_run(store, FORMAL_CD[s[6:]], CKPTS); marker(store, s, jobs="fs4x4-1128")
+        elif s.startswith("g5_"):
+            marker(store, s, "FS4X4_G5=PASS episodes=1", jobs="fs4x4-1128")
+        elif s == "eval_pairs_cd":
+            marker(store, s, "FS4X4_EVAL_PAIRS=PASS done=6", jobs="fs4x4-1128")
+
+
+def ab_fixture_complete(store):
+    """1127 A/B 全部产物与状态标记齐全（含 eval_pairs / summary）。"""
+    full_fixture_until(store, "eval_pairs")
+    marker(store, "summary", "FS4X4_3SEED=PASS rows=2 seeds=3")
+    (store / "jobs/fs4x4-1127/fs4x4_3seed.json").write_text("{}")
+
+
+def test_chain_cd_dry_run_order(tmp_path):
+    r = run(["bash", str(CHAIN), BETA, str(tmp_path / "evalwt"), "--set", "cd", "--dry-run"],
+            {"FS4X4_CHAIN_STORE": str(tmp_path / "store")})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [s for s, k in step_events(r.stdout) if k == "START"] == STEPS_CD
+    assert [s for s, k in step_events(r.stdout) if k == "PASS"] == STEPS_CD
+    assert "FS4X4_CHAIN_PLAN " + " ".join(STEPS_CD) in r.stdout
+    lines = r.stdout.splitlines()
+    idx = {s: next(i for i, l in enumerate(lines) if l.startswith(f"FS4X4_STEP={s} START")) for s in STEPS_CD}
+    pass_d = next(i for i, l in enumerate(lines) if l.startswith("FS4X4_STEP=train_4096 PASS"))
+    assert idx["train_2048"] < idx["train_4096"] < pass_d < idx["eval_pairs_cd"] < idx["summary_cd"]
+    gpu_steps = ["g4_2048", "g4_4096", "g5_2048", "g5_4096", "train_2048", "train_4096", "eval_pairs_cd"]
+    for s in gpu_steps:
+        assert lines[idx[s] - 1].startswith(f"DRY gpu_wait before={s}"), s
+    assert sum(l.startswith("DRY gpu_wait") for l in lines) == len(gpu_steps)
+    assert not any(l.startswith("DRY gpu_wait before=summary_cd") for l in lines)
+    cmds = [l for l in lines if l.startswith("DRY cmd: ")]
+    assert len(cmds) == 8
+    assert cmds[0].endswith(f"run_4task_fs4x4_50k.sh {BETA} --budget 2048 --smoke20")
+    assert cmds[1].endswith(f"run_4task_fs4x4_50k.sh {BETA} --budget 4096 --smoke20")
+    assert "fs4x4_eval_pairs.sh --set cd --g6b" in cmds[2] and cmds[2].endswith("fs4c-smoke20/19 2048")
+    assert "fs4x4_eval_pairs.sh --set cd --g6b" in cmds[3] and cmds[3].endswith("fs4d-smoke20/19 4096")
+    assert cmds[4].endswith(f"{BETA} --budget 2048") and cmds[5].endswith(f"{BETA} --budget 4096")
+    assert cmds[6].endswith("bash scripts/evaluation/fs4x4_eval_pairs.sh --set cd")
+    assert "fs4x4_3seed_summary.py --set cd --out" in cmds[7]
+    assert cmds[7].endswith("jobs/fs4x4-1128/fs4x4_3seed_cd.json")
+    assert "DRY precheck eval_pairs_cd: v2-1600ep-m128x4x4-modul-b128-50k 与 v2-1600ep-m256x4x4-modul-b128-50k" in r.stdout
+    assert "fs4x4-1127" not in r.stdout and "m32x4x4" not in r.stdout and "fs4a-smoke20" not in r.stdout
+    assert "FS4X4_CHAIN=DRY_DONE" in r.stdout
+    assert not (tmp_path / "store").exists(), "dry-run 不得写文件"
+
+
+def test_chain_set_rejects(tmp_path):
+    assert run(["bash", str(CHAIN), BETA, "/tmp/x", "--set", "ef", "--dry-run"]).returncode == 2
+    # A/B 步骤名不属于 cd 集合，反之亦然
+    assert run(["bash", str(CHAIN), BETA, "/tmp/x", "--set", "cd", "--dry-run", "--from", "eval_pairs"]).returncode == 2
+    assert run(["bash", str(CHAIN), BETA, "/tmp/x", "--dry-run", "--from", "eval_pairs_cd"]).returncode == 2
+    assert run(["bash", str(CHAIN), BETA, "/tmp/x", "--set", "ab", "--dry-run"],
+               {"FS4X4_CHAIN_STORE": str(tmp_path / "s")}).returncode == 0
+
+
+def test_chain_cd_from_eval_pairs_cd_fails_with_only_ab_markers(tmp_path):
+    store = tmp_path / "store"
+    ab_fixture_complete(store)
+    r = run(["bash", str(CHAIN), BETA, "/tmp/x", "--set", "cd", "--dry-run", "--from", "eval_pairs_cd"],
+            {"FS4X4_CHAIN_STORE": str(store)})
+    assert r.returncode == 1, r.stdout
+    assert "FS4X4_CHAIN=FAIL step=g4_2048" in r.stdout
+    assert "jobs/fs4x4-1128/chain-state/g4_2048.pass" in r.stdout
+    assert "FS4X4_STEP=eval_pairs_cd START" not in r.stdout
+
+
+def test_chain_cd_from_eval_pairs_cd_skips_verified(tmp_path):
+    store = tmp_path / "store"
+    full_fixture_cd_until(store, "train_4096")
+    r = run(["bash", str(CHAIN), BETA, "/tmp/x", "--set", "cd", "--dry-run", "--from", "eval_pairs_cd"],
+            {"FS4X4_CHAIN_STORE": str(store)})
+    assert r.returncode == 0, r.stdout
+    ev = step_events(r.stdout)
+    assert [s for s, k in ev if k == "SKIP"] == STEPS_CD[1:7]
+    assert [s for s, k in ev if k == "START"] == ["preflight", "eval_pairs_cd", "summary_cd"]
+    assert "run_4task_fs4x4_50k.sh" not in r.stdout
+
+
+@pytest.mark.parametrize("breakage", ["missing_ckpt_d", "missing_marker_g5_4096", "bad_exit_c"])
+def test_chain_cd_from_fails_on_bad_artifact(tmp_path, breakage):
+    store = tmp_path / "store"
+    full_fixture_cd_until(store, "train_4096")
+    st = store / "jobs/fs4x4-1128/chain-state"
+    if breakage == "missing_ckpt_d":
+        (store / "train-runs/mme_vla_suite_b128_80k" / FORMAL_CD["4096"] / "50000/_CHECKPOINT_METADATA").unlink()
+        want = "train_4096"
+    elif breakage == "missing_marker_g5_4096":
+        (st / "g5_4096.pass").unlink()
+        want = "g5_4096"
+    else:
+        make_run(store, FORMAL_CD["2048"], CKPTS, exit_code=1)
+        want = "train_2048"
+    r = run(["bash", str(CHAIN), BETA, "/tmp/x", "--set", "cd", "--dry-run", "--from", "eval_pairs_cd"],
+            {"FS4X4_CHAIN_STORE": str(store)})
+    assert r.returncode == 1, r.stdout
+    assert f"FS4X4_CHAIN=FAIL step={want}" in r.stdout
+    assert "FS4X4_STEP=eval_pairs_cd START" not in r.stdout
+
+
+def _strace_ok():
+    try:
+        p = subprocess.run(["strace", "-f", "-e", "trace=%file", "-o", "/dev/null", "true"],
+                           capture_output=True, timeout=30)
+        return p.returncode == 0
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return False
+
+
+@pytest.mark.skipif(not _strace_ok(), reason="strace 不可用或 ptrace 受限")
+@pytest.mark.parametrize("from_step", [None, "eval_pairs_cd", "summary_cd"])
+def test_chain_cd_dry_run_never_touches_1127(tmp_path, from_step):
+    """A/B 的 1127 状态目录齐全时，--set cd --dry-run（含 --from 产物核实）的全部文件系统调用都不碰 jobs/fs4x4-1127。"""
+    store = tmp_path / "store"
+    ab_fixture_complete(store)
+    full_fixture_cd_until(store, "eval_pairs_cd")
+    before = sorted(str(p.relative_to(store)) + f":{p.stat().st_mtime_ns}" for p in (store / "jobs/fs4x4-1127").rglob("*"))
+    trace = tmp_path / "trace.txt"
+    cmd = ["strace", "-f", "-e", "trace=%file,%desc", "-o", str(trace),
+           "bash", str(CHAIN), BETA, "/tmp/x", "--set", "cd", "--dry-run"] + (["--from", from_step] if from_step else [])
+    r = run(cmd, {"FS4X4_CHAIN_STORE": str(store)})
+    assert r.returncode == 0, r.stdout
+    t = trace.read_text()
+    assert "jobs/fs4x4-1128" in t or from_step is None
+    assert "fs4x4-1127" not in t, [l for l in t.splitlines() if "fs4x4-1127" in l][:5]
+    assert "fs4x4-1127" not in r.stdout
+    after = sorted(str(p.relative_to(store)) + f":{p.stat().st_mtime_ns}" for p in (store / "jobs/fs4x4-1127").rglob("*"))
+    assert before == after
+
+
+@pytest.mark.skipif(not _strace_ok(), reason="strace 不可用或 ptrace 受限")
+def test_strace_negative_control_ab_touches_1127(tmp_path):
+    """对照：缺省 ab 的 --from 产物核实会访问 jobs/fs4x4-1127，证明上面的 strace 判据能抓到访问。"""
+    store = tmp_path / "store"
+    ab_fixture_complete(store)
+    trace = tmp_path / "trace.txt"
+    r = run(["strace", "-f", "-e", "trace=%file,%desc", "-o", str(trace),
+             "bash", str(CHAIN), BETA, "/tmp/x", "--dry-run", "--from", "summary"], {"FS4X4_CHAIN_STORE": str(store)})
+    assert r.returncode == 0, r.stdout
+    assert "fs4x4-1127" in trace.read_text()
+
+
+def test_export_cd_dry_run(tmp_path):
+    env, _, _ = export_fixture(tmp_path)
+    for name, bucket in [(FORMAL_CD["2048"], "robomme-vla-4task-modul-m128x4x4-50k-v1"),
+                         (FORMAL_CD["4096"], "robomme-vla-4task-modul-m256x4x4-50k-v1")]:
+        r = run(["bash", str(EXPORT), name, "--dry-run"], env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert f"bucket=HongzeFu/{bucket}" in r.stdout and "FS4X4_EXPORT_DRY=DONE" in r.stdout
+    assert run(["bash", str(EXPORT), "fs4c-smoke20"]).returncode == 2
+    assert not (tmp_path / "hfroot/hf_calls.log").exists(), "dry-run 不得调 hf"
+
+
+def test_export_count_retry_then_pass(tmp_path):
+    """末尾计数：第 1 次 bucket info 少报 1 个文件，第 2 次相等 → PASS。"""
+    env, src, _ = export_fixture(tmp_path)
+    tok = tmp_path / "stale_tokens"; tok.write_text("1")
+    env.update(FAKE_STALE_TOKENS=str(tok), FS4X4_EXPORT_COUNT_RETRY_S="0")
+    r = run(["bash", str(EXPORT), FORMAL_CD["2048"]], env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    nfiles = sum(1 for p in src.rglob("*") if p.is_file())
+    assert f"bucket total_files={nfiles - 1} != 校验对象数 {nfiles}（第 1/10 次）" in r.stdout
+    assert "（第 2/10 次）" not in r.stdout and "核对第 2 次" in r.stdout
+    assert re.search(r"^HF_VERIFY=PASS objects=%d bytes=\d+ mismatches=0$" % nfiles, r.stdout, flags=re.M), r.stdout
+    assert tok.read_text().strip() == "0"
+    calls = (tmp_path / "hfroot/hf_calls.log").read_text()
+    assert "buckets create HongzeFu/robomme-vla-4task-modul-m128x4x4-50k-v1 --exist-ok" in calls
+
+
+def test_export_count_retry_exhausted_fails(tmp_path):
+    env, _, _ = export_fixture(tmp_path)
+    tok = tmp_path / "stale_tokens"; tok.write_text("99")
+    env.update(FAKE_STALE_TOKENS=str(tok), FS4X4_EXPORT_COUNT_RETRY_S="0")
+    r = run(["bash", str(EXPORT), FORMAL_CD["4096"]], env)
+    assert r.returncode != 0
+    assert "（第 10/10 次）" in r.stdout and "HF_VERIFY=FAIL objects=" in r.stdout and "HF_VERIFY=PASS" not in r.stdout
+    assert tok.read_text().strip() == str(99 - 10 - 1)   # 10 次 total_files 核对 + 1 次 size 各消耗 1 个（阶段 0 空桶不消耗）
