@@ -2,6 +2,8 @@
 
 全部用 --skip-dataset 与 tmp 目录里的假 store_meta；反例在 tmp 仓库副本（三份 yaml + runner）上改一处：
 改 lr（训练配置 / runner 额外覆盖）、改 pool_type、budget 不整除、步数不是 50001、meta 不符，各自 FAIL。
+1128 计划 C/D（2048/4096）：正例、C/D yaml 相对 A 多差一键 / budget 写错 / 只改注释（sha 钉死）/ 缺文件各自 FAIL，
+另在本机真实 4×4 表上 CPU 实例化 FrameSampDataset 核 128/256 帧。
 运行：``JAX_PLATFORMS=cpu uv run --no-sync python -m pytest scripts/training/tests/test_check_4task_fs4x4_launch.py -q``
 """
 
@@ -48,11 +50,11 @@ def store(tmp_path):
 
 @pytest.fixture
 def fake_repo(tmp_path):
-    """tmp 仓库副本：三份 yaml + runner；返回 (repo, yaml_dir, runner)。"""
+    """tmp 仓库副本：五份 yaml（8x8 + A/B/C/D）+ runner；返回 (repo, yaml_dir, runner)。"""
     repo = tmp_path / "repo"
     yd = repo / CL.YAML_REL
     yd.mkdir(parents=True)
-    for n in (CL.BASE_8X8, CL.YAML_A, CL.YAML_B):
+    for n in (CL.BASE_8X8, CL.YAML_A, CL.YAML_B, CL.YAML_C, CL.YAML_D):
         shutil.copy(WT / CL.YAML_REL / n, yd / n)
     rd = repo / "scripts/training"
     rd.mkdir(parents=True)
@@ -152,3 +154,84 @@ def test_fail_store_meta(over, store, capsys, real_cfg):
 def test_fail_missing_store(tmp_path, capsys, real_cfg):
     rc, last = _run(["--budget", 512, "--store", tmp_path / "none", "--skip-dataset"], capsys, real_cfg)
     assert rc == 1 and "store_meta_missing" in last, last
+
+
+# ───────────── 1128 计划 C/D（2048 = 128 帧、4096 = 256 帧，每帧 4×4）─────────────
+
+@need_ds
+@pytest.mark.parametrize("budget,frames", [(2048, 128), (4096, 256)])
+def test_pass_cd(budget, frames, store, capsys, real_cfg):
+    rc, last = _run(["--budget", budget, "--store", store(), "--skip-dataset"], capsys, real_cfg)
+    assert rc == 0 and last == f"LAUNCH_CONTRACT=PASS budget={budget} frames={frames} dataset=skipped", last
+
+
+@need_ds
+@pytest.mark.parametrize("budget", [2048, 4096])
+def test_pass_cd_on_fake_repo_copy(budget, fake_repo, store, capsys, real_cfg):
+    repo, _, runner = fake_repo
+    rc, last = _run(["--budget", budget, "--store", store(), "--skip-dataset", "--repo", repo, "--runner", runner],
+                    capsys, real_cfg)
+    assert rc == 0, last
+
+
+@need_ds
+@pytest.mark.parametrize("budget,name,lab", [(2048, "YAML_C", "C"), (4096, "YAML_D", "D")])
+def test_fail_cd_pool_type(budget, name, lab, fake_repo, store, capsys, real_cfg):
+    repo, yd, runner = fake_repo
+    _sub(yd / getattr(CL, name), "pool_type: mean\n", "pool_type: max\n")
+    rc, last = _run(["--budget", budget, "--store", store(), "--skip-dataset", "--repo", repo, "--runner", runner],
+                    capsys, real_cfg)
+    assert rc == 1 and f"yaml_{lab}_vs_A_diff" in last and "pool_type" in last, last
+
+
+@need_ds
+@pytest.mark.parametrize("budget,name,wrong", [(2048, "YAML_C", 4096), (4096, "YAML_D", 2048)])
+def test_fail_cd_yaml_budget_wrong(budget, name, wrong, fake_repo, store, capsys, real_cfg):
+    repo, yd, runner = fake_repo
+    _sub(yd / getattr(CL, name), f"budget: {budget}\n", f"budget: {wrong}\n")
+    rc, last = _run(["--budget", budget, "--store", store(), "--skip-dataset", "--repo", repo, "--runner", runner],
+                    capsys, real_cfg)
+    assert rc == 1 and f"yaml_budget={wrong}!={budget}" in last, last
+
+
+@need_ds
+@pytest.mark.parametrize("budget,name,tag", [(2048, "YAML_C", "（1128 计划 C 组）"), (4096, "YAML_D", "（1128 计划 D 组）")])
+def test_fail_cd_yaml_sha_pin(budget, name, tag, fake_repo, store, capsys, real_cfg):
+    repo, yd, runner = fake_repo
+    _sub(yd / getattr(CL, name), tag, tag + "改注释")   # 只改注释：diff 判据放行，sha 钉死拦下
+    rc, last = _run(["--budget", budget, "--store", store(), "--skip-dataset", "--repo", repo, "--runner", runner],
+                    capsys, real_cfg)
+    assert rc == 1 and "yaml_sha_pin_mismatch" in last and "_vs_A" not in last, last
+
+
+@need_ds
+def test_fail_cd_yaml_missing(fake_repo, store, capsys, real_cfg):
+    repo, yd, runner = fake_repo
+    (yd / CL.YAML_D).unlink()
+    rc, last = _run(["--budget", 4096, "--store", store(), "--skip-dataset", "--repo", repo, "--runner", runner],
+                    capsys, real_cfg)
+    assert rc == 1 and f"yaml_missing:{CL.YAML_D}" in last, last
+    # 缺 D 不影响 512（A/B 判据不读 C/D）
+    rc, last = _run(["--budget", 512, "--store", store(), "--skip-dataset", "--repo", repo, "--runner", runner],
+                    capsys, real_cfg)
+    assert rc == 0, last
+
+
+def test_fail_budget_not_allowed(capsys):
+    with pytest.raises(SystemExit):
+        CL.main(["--budget", "8192", "--skip-dataset"])
+
+
+need_store = pytest.mark.skipif(not (CL.DS / "framesamp-4x4/meta/store_meta.json").is_file(),
+                                reason="本机无 framesamp-4x4 表")
+
+
+@need_ds
+@need_store
+@pytest.mark.parametrize("budget,frames", [(2048, 128), (4096, 256)])
+def test_pass_cd_real_dataset(budget, frames, capsys, real_cfg):
+    """真实 4×4 表（只读）上 CPU 实例化 FrameSampDataset 取样本：帧数 128/256、每帧 16 token。"""
+    rc = CL.main(["--budget", str(budget)], train_config_getter=lambda name: real_cfg)
+    out = capsys.readouterr().out
+    assert rc == 0 and out.strip().splitlines()[-1] == f"LAUNCH_CONTRACT=PASS budget={budget} frames={frames}", out
+    assert f"DATASET_SAMPLE=PASS" in out and f"frames={frames} tokens_per_frame=16" in out, out

@@ -22,24 +22,37 @@
 #   preflight 的三项只报告（FS4X4_PREFLIGHT_DRY …）不拦；--from 的产物核实照常只读执行。
 #   测试钩子（只允许与 --dry-run 同用）：FS4X4_CHAIN_STORE=<目录> 替换 $MAIN/v1-store（夹具根）。
 # 链里不起 HF 上传（fs4-incA / fs4-incB 由主会话另起 tmux 跑 scripts/dataset/hf_export/run_fs4x4_ckpt_export.sh）。
+#
+# --set ab|cd（缺省 ab，行为与 1127 逐字一致）。--set cd（1128-4task-modul-fs4x4-2048-4096-50k-plan.md 第二部分一节 S5 行）：
+#   JOBS=$STORE_ROOT/jobs/fs4x4-1128（chain-state 与汇总 JSON fs4x4_3seed_cd.json 随之切换；不读写 jobs/fs4x4-1127），
+#   步骤 preflight g4_2048 g4_4096 g5_2048 g5_4096 train_2048 train_4096 eval_pairs_cd summary_cd：
+#   g4_2048 / g4_4096   runner --budget 2048|4096 --smoke20（fs4c-smoke20 / fs4d-smoke20）
+#   g5_2048 / g5_4096   fs4x4_eval_pairs.sh --set cd --g6b <fs4c-smoke20/19> 2048 / <fs4d-smoke20/19> 4096
+#   train_2048 / train_4096  v2-1600ep-m128x4x4-modul-b128-50k / v2-1600ep-m256x4x4-modul-b128-50k
+#   eval_pairs_cd       前置核 C、D 两正式 run 的 EXIT_CODE=0 与 10 份 ckpt，fs4x4_eval_pairs.sh --set cd
+#   summary_cd          fs4x4_3seed_summary.py --set cd --out $JOBS/fs4x4_3seed_cd.json
 # 不吞退出码：不用 || true / set +e。
 set -uo pipefail
 
-usage() { printf '用法: %s <BETA_SHA 40 位> <EVAL_WT> [--dry-run] [--from <step>]\n' "$0" >&2; exit 2; }
-
-STEPS=(preflight g4_512 g4_1024 g5 train_512 train_1024 eval_pairs summary)
+usage() { printf '用法: %s <BETA_SHA 40 位> <EVAL_WT> [--set ab|cd] [--dry-run] [--from <step>]\n' "$0" >&2; exit 2; }
 
 BETA="${1:-}"; EVAL_WT="${2:-}"
 [ -n "$BETA" ] && [ -n "$EVAL_WT" ] || usage
 shift 2
-DRY=0; FROM=preflight
+DRY=0; FROM=preflight; SET=ab
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1; shift ;;
     --from) [ $# -ge 2 ] || usage; FROM="$2"; shift 2 ;;
+    --set) [ $# -ge 2 ] || usage; SET="$2"; shift 2 ;;
     *) usage ;;
   esac
 done
+case "$SET" in
+  ab) STEPS=(preflight g4_512 g4_1024 g5 train_512 train_1024 eval_pairs summary) ;;
+  cd) STEPS=(preflight g4_2048 g4_4096 g5_2048 g5_4096 train_2048 train_4096 eval_pairs_cd summary_cd) ;;
+  *) echo "错误: --set 只接受 ab 或 cd，收到 $SET" >&2; exit 2 ;;
+esac
 [[ "$BETA" =~ ^[0-9a-f]{40}$ ]] || { echo "错误: BETA_SHA 必须是 40 位 sha: $BETA" >&2; exit 2; }
 FROM_IDX=-1
 for i in "${!STEPS[@]}"; do [ "${STEPS[$i]}" = "$FROM" ] && FROM_IDX=$i; done
@@ -54,9 +67,14 @@ fi
 RUNNER="$MAIN/scripts/training/run_4task_fs4x4_50k.sh"
 TR="$STORE_ROOT/train-runs/mme_vla_suite_b128_80k"
 LOGS="$STORE_ROOT/logs"
-JOBS="$STORE_ROOT/jobs/fs4x4-1127"
+if [ "$SET" = cd ]; then
+  JOBS="$STORE_ROOT/jobs/fs4x4-1128"          # 1128 C/D：与 1127 的 A/B 状态目录隔离
+  SUMMARY_JSON="$JOBS/fs4x4_3seed_cd.json"
+else
+  JOBS="$STORE_ROOT/jobs/fs4x4-1127"
+  SUMMARY_JSON="$JOBS/fs4x4_3seed.json"
+fi
 STATE="$JOBS/chain-state"
-SUMMARY_JSON="$JOBS/fs4x4_3seed.json"
 EVAL_PAIRS="scripts/evaluation/fs4x4_eval_pairs.sh"
 SUMMARY_PY="scripts/evaluation/fs4x4_3seed_summary.py"
 GPU_LIMIT_MIB=1   # 与 runner 一致：8 卡显存总和须为 0（合并后审查 F3）
@@ -66,6 +84,10 @@ FORMAL_512=v2-1600ep-m32x4x4-modul-b128-50k
 FORMAL_1024=v2-1600ep-m64x4x4-modul-b128-50k
 SMOKE_512=fs4a-smoke20
 SMOKE_1024=fs4b-smoke20
+FORMAL_2048=v2-1600ep-m128x4x4-modul-b128-50k
+FORMAL_4096=v2-1600ep-m256x4x4-modul-b128-50k
+SMOKE_2048=fs4c-smoke20
+SMOKE_4096=fs4d-smoke20
 FORMAL_CKPTS=(5000 10000 15000 20000 25000 30000 35000 40000 45000 50000)
 
 utc() { date -u +%FT%TZ; }
@@ -105,6 +127,15 @@ verify_step() {  # $1 步骤名
     train_1024) pass_marker_ok train_1024 && verify_run "$FORMAL_1024" formal ;;
     eval_pairs) grep_marker eval_pairs '^FS4X4_EVAL_PAIRS=PASS done=6' ;;
     summary)    grep_marker summary '^FS4X4_3SEED=PASS rows=2 seeds=3' \
+                  && { [ -f "$SUMMARY_JSON" ] || { echo "  产物核实失败: 缺 $SUMMARY_JSON"; return 1; }; } ;;
+    g4_2048)    pass_marker_ok g4_2048 && verify_run "$SMOKE_2048" smoke ;;
+    g4_4096)    pass_marker_ok g4_4096 && verify_run "$SMOKE_4096" smoke ;;
+    g5_2048)    grep_marker g5_2048 '^FS4X4_G5=PASS' ;;
+    g5_4096)    grep_marker g5_4096 '^FS4X4_G5=PASS' ;;
+    train_2048) pass_marker_ok train_2048 && verify_run "$FORMAL_2048" formal ;;
+    train_4096) pass_marker_ok train_4096 && verify_run "$FORMAL_4096" formal ;;
+    eval_pairs_cd) grep_marker eval_pairs_cd '^FS4X4_EVAL_PAIRS=PASS done=6' ;;
+    summary_cd) grep_marker summary_cd '^FS4X4_3SEED=PASS rows=2 seeds=3' \
                   && { [ -f "$SUMMARY_JSON" ] || { echo "  产物核实失败: 缺 $SUMMARY_JSON"; return 1; }; } ;;
     *) echo "  未知步骤 $1"; return 1 ;;
   esac
@@ -194,7 +225,11 @@ do_judged() {  # $1 步骤名, $2 命令, $3 判定正则, $4 gpu|cpu
   step_end "$name" "$rc" "$pass_line"
 }
 
-echo "FS4X4_CHAIN_START dry=$DRY beta=$BETA eval_wt=$EVAL_WT from=$FROM store=$STORE_ROOT $(utc)"
+if [ "$SET" = cd ]; then
+  echo "FS4X4_CHAIN_START dry=$DRY beta=$BETA eval_wt=$EVAL_WT from=$FROM store=$STORE_ROOT set=cd jobs=$JOBS $(utc)"
+else
+  echo "FS4X4_CHAIN_START dry=$DRY beta=$BETA eval_wt=$EVAL_WT from=$FROM store=$STORE_ROOT $(utc)"
+fi
 echo "FS4X4_CHAIN_PLAN ${STEPS[*]}"
 
 # ① preflight（永远执行）
@@ -251,6 +286,26 @@ for i in "${!STEPS[@]}"; do
     summary)
       do_judged summary "$EVAL_CD uv run --no-project python $SUMMARY_PY --out $(q "$SUMMARY_JSON")" '^FS4X4_3SEED=PASS rows=2 seeds=3' cpu
       if [ "$DRY" = 0 ] && [ ! -f "$SUMMARY_JSON" ]; then chain_fail summary "缺 $SUMMARY_JSON"; fi ;;
+    # ── 1128 C/D（--set cd）──
+    g4_2048)    do_train g4_2048 2048 "$SMOKE_2048" smoke ;;
+    g4_4096)    do_train g4_4096 4096 "$SMOKE_4096" smoke ;;
+    g5_2048)    do_judged g5_2048 "$EVAL_CD bash $EVAL_PAIRS --set cd --g6b $(q "$TR/$SMOKE_2048/19") 2048" '^FS4X4_G5=PASS' gpu ;;
+    g5_4096)    do_judged g5_4096 "$EVAL_CD bash $EVAL_PAIRS --set cd --g6b $(q "$TR/$SMOKE_4096/19") 4096" '^FS4X4_G5=PASS' gpu ;;
+    train_2048) do_train train_2048 2048 "$FORMAL_2048" formal ;;
+    train_4096) do_train train_4096 4096 "$FORMAL_4096" formal ;;
+    eval_pairs_cd)
+      # 评估前置：C、D 两个正式 run 都 EXIT_CODE=0 且 10 份 ckpt（含 50000）都在
+      if [ "$DRY" = 1 ]; then
+        echo "DRY precheck eval_pairs_cd: $FORMAL_2048 与 $FORMAL_4096 日志 EXIT_CODE=0、ckpt 5000…50000 共 10 份都在"
+      else
+        for r in "$FORMAL_2048" "$FORMAL_4096"; do
+          verify_run "$r" formal || { echo "FS4X4_STEP=eval_pairs_cd FAIL rc=1"; chain_fail eval_pairs_cd "precheck run=$r"; }
+        done
+      fi
+      do_judged eval_pairs_cd "$EVAL_CD bash $EVAL_PAIRS --set cd" '^FS4X4_EVAL_PAIRS=PASS done=6' gpu ;;
+    summary_cd)
+      do_judged summary_cd "$EVAL_CD uv run --no-project python $SUMMARY_PY --set cd --out $(q "$SUMMARY_JSON")" '^FS4X4_3SEED=PASS rows=2 seeds=3' cpu
+      if [ "$DRY" = 0 ] && [ ! -f "$SUMMARY_JSON" ]; then chain_fail summary_cd "缺 $SUMMARY_JSON"; fi ;;
   esac
 done
 
