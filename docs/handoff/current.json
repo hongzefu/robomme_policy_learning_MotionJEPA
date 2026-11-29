@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-11-29T02:55:00Z",
-    "America/New_York": "2026-11-28T21:55:00-0500"
+    "utc": "2026-11-29T03:20:00Z",
+    "America/New_York": "2026-11-28T22:20:00-0500"
   },
   "repo": {
     "branch": "v20-4task-modul-fs4x4-512-1024-60k",
-    "base_head": "6184ff03"
+    "base_head": "5cd4efd5"
   },
   "freeze": {
     "active": false,
@@ -513,6 +513,66 @@
           "what": "稿件会话把 A/B 两行加入 B3 回复与预算扫描图表",
           "command": "读 docs/training-doc/fs4x4-3seed-1127/final.md 与 fs4x4_3seed.json",
           "verdict_line": "—"
+        }
+      ]
+    },
+    "4t-fs4x4-cd-50k": {
+      "plan": {
+        "file": "1128-4task-modul-fs4x4-2048-4096-50k-plan.md",
+        "sha": "5cd4efd5"
+      },
+      "state": "running",
+      "state_changed_at": "2026-11-29T03:20:00Z",
+      "state_reason": "开工：派 S5（训练侧）/S6（评估侧）放开 2048/4096",
+      "owner": {
+        "session": "https://claude.ai/code/session_01WvPQiR7GnmQVaAs4wiHXLR",
+        "host": "ip-10-242-11-177"
+      },
+      "depends_on": [
+        "4t-fs4x4-50k"
+      ],
+      "pre_handoff": [
+        {
+          "what": "G0–G5 闸门（C、D 各一）",
+          "evidence": "LAUNCH_CONTRACT=PASS budget=2048/4096；SMOKE20=PASS×2；FS4X4_G5=PASS×2",
+          "where": "v1-store/logs/fs4x4-chain-cd.log",
+          "status": "pending"
+        },
+        {
+          "what": "训练 C、D 各 50k",
+          "evidence": "FS4X4_TRAIN=PASS steps=50001 ckpts=10 ×2",
+          "where": "v1-store/logs/v2-1600ep-m{128,256}x4x4-modul-b128-50k.log",
+          "status": "pending"
+        },
+        {
+          "what": "3 对 6 次评估与三 seed 汇总",
+          "evidence": "FS4X4_EVAL_PAIRS=PASS done=6；FS4X4_3SEED=PASS rows=2 seeds=3",
+          "where": "docs/training-doc/fs4x4-3seed-1128",
+          "status": "pending"
+        },
+        {
+          "what": "ckpt 上传读回",
+          "evidence": "HF_VERIFY=PASS ×2",
+          "where": "HongzeFu/robomme-vla-4task-modul-m{128,256}x4x4-50k-v1",
+          "status": "pending"
+        }
+      ],
+      "long_tail": [],
+      "running_handles": [],
+      "authorizations": [
+        {
+          "kind": "go",
+          "date": "2026-11-28",
+          "quote": "预算 2048 4096都做 4*4的分辨率 给出最high level的方案 然后直接开始／把方案记录在md 然后做一次workflow对抗审查 然后直接开始／不再额外授权",
+          "scope": "1128-4task-modul-fs4x4-2048-4096-50k-plan.md@5cd4efd5 全部步骤"
+        }
+      ],
+      "pending_decisions": [],
+      "next_steps": [
+        {
+          "what": "S5/S6 合入、G0–G3、起 fs4-chain2",
+          "command": "见 1128 计划第二部分 runbook",
+          "verdict_line": "LAUNCH_CONTRACT=PASS budget=4096 frames=256"
         }
       ]
     }
