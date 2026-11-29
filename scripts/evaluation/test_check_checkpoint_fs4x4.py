@@ -29,6 +29,11 @@ NEW = {  # run 根名 -> (budget, step, yaml)
     'v2-1600ep-m64x4x4-modul-b128-50k': (1024, '50000', 'perceptual-framesamp-modul-64frame-4x4.yaml'),
     'fs4a-smoke20': (512, '19', 'perceptual-framesamp-modul-32frame-4x4.yaml'),
     'fs4b-smoke20': (1024, '19', 'perceptual-framesamp-modul-64frame-4x4.yaml'),
+    # 1128 计划 C/D 组
+    'v2-1600ep-m128x4x4-modul-b128-50k': (2048, '50000', 'perceptual-framesamp-modul-128frame-4x4.yaml'),
+    'v2-1600ep-m256x4x4-modul-b128-50k': (4096, '50000', 'perceptual-framesamp-modul-256frame-4x4.yaml'),
+    'fs4c-smoke20': (2048, '19', 'perceptual-framesamp-modul-128frame-4x4.yaml'),
+    'fs4d-smoke20': (4096, '19', 'perceptual-framesamp-modul-256frame-4x4.yaml'),
 }
 # 旧条目（Table I fs 行 + 8×8 全系）：均不写 token_per_image，缺省 64
 OLD_FS = {
@@ -117,6 +122,22 @@ def test_new_resolved_sha_values():
     assert cc.resolved_sha256_of_yaml(REPO / cc.FS4X4A_YAML) == cc.FS4X4A_RESOLVED_SHA256
     assert cc.resolved_sha256_of_yaml(REPO / cc.FS4X4B_YAML) == cc.FS4X4B_RESOLVED_SHA256
     assert cc.FS4X4A_RESOLVED_SHA256 != cc.FS4X4B_RESOLVED_SHA256
+    assert cc.resolved_sha256_of_yaml(REPO / cc.FS4X4C_YAML) == cc.FS4X4C_RESOLVED_SHA256
+    assert cc.resolved_sha256_of_yaml(REPO / cc.FS4X4D_YAML) == cc.FS4X4D_RESOLVED_SHA256
+    assert len({cc.FS4X4A_RESOLVED_SHA256, cc.FS4X4B_RESOLVED_SHA256,
+                cc.FS4X4C_RESOLVED_SHA256, cc.FS4X4D_RESOLVED_SHA256}) == 4
+
+
+def test_cd_yaml_only_budget_differs():
+    # 1128 C/D 两份 YAML：去掉两行注释后与 perceptual-framesamp-modul.yaml 只差 budget 一行
+    base = (CFG_DIR / 'perceptual-framesamp-modul.yaml').read_text(encoding='utf-8').splitlines()
+    for yml, budget in (('perceptual-framesamp-modul-128frame-4x4.yaml', 2048),
+                        ('perceptual-framesamp-modul-256frame-4x4.yaml', 4096)):
+        lines = (CFG_DIR / yml).read_text(encoding='utf-8').splitlines()
+        assert lines[0].startswith('# ') and lines[1].startswith('# ')
+        body = lines[2:]
+        assert body[0] == f'budget: {budget}' and base[0] == 'budget: 512'
+        assert body[1:] == base[1:]
 
 
 @pytest.mark.parametrize('name', sorted(NEW))
@@ -141,6 +162,26 @@ def test_new_entry_budget_swap_fails(tmp_path):
     ckpt, norm_sha = make_mock(tmp_path, 'fs4a-smoke20', '19', 'perceptual-framesamp-modul-64frame-4x4.yaml')
     with pytest.raises(AssertionError):
         run_check(ckpt, cc.RUNS['fs4a-smoke20'], norm_sha)
+
+
+@pytest.mark.parametrize('name,wrong_yaml', [
+    ('fs4c-smoke20', 'perceptual-framesamp-modul-256frame-4x4.yaml'),
+    ('fs4d-smoke20', 'perceptual-framesamp-modul-128frame-4x4.yaml'),
+    ('v2-1600ep-m128x4x4-modul-b128-50k', 'perceptual-framesamp-modul-64frame-4x4.yaml'),
+    ('v2-1600ep-m256x4x4-modul-b128-50k', 'perceptual-framesamp-modul-32frame-4x4.yaml'),
+])
+def test_cd_entry_budget_swap_fails(tmp_path, name, wrong_yaml):
+    # C/D 的 ckpt 拿别组 yaml 快照：budget 断言拦住
+    ckpt, norm_sha = make_mock(tmp_path, name, NEW[name][1], wrong_yaml)
+    with pytest.raises(AssertionError):
+        run_check(ckpt, cc.RUNS[name], norm_sha)
+
+
+@pytest.mark.parametrize('name', ['v2-1600ep-m128x4x4-modul-b128-50k', 'v2-1600ep-m256x4x4-modul-b128-50k'])
+def test_cd_entry_wrong_step_fails(tmp_path, name):
+    ckpt, norm_sha = make_mock(tmp_path, name, '19', NEW[name][2])
+    with pytest.raises(AssertionError):
+        run_check(ckpt, cc.RUNS[name], norm_sha)
 
 
 def test_new_entry_wrong_step_fails(tmp_path):

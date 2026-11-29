@@ -92,3 +92,51 @@ def test_missing_run(tmp_path, capsys):
             write_run(tmp_path, run, s)
     assert sm.main(['--out', str(tmp_path / 'x.json'), '--eval-root', str(tmp_path)]) == 1
     assert 'fs4x4-a-s7:eval692_missing' in capsys.readouterr().out
+
+
+# ── --set cd（1128 计划 C/D 组） ──
+SUCC_CD = {'fs4x4-c-s7': 260, 'fs4x4-c-s0': 271, 'fs4x4-c-s42': 255,
+           'fs4x4-d-s7': 280, 'fs4x4-d-s0': 266, 'fs4x4-d-s42': 274}
+
+
+def test_cd_pass_format(tmp_path, capsys):
+    root = tmp_path / 'ev'
+    for run, s in SUCC_CD.items():
+        write_run(root, run, s)
+    out = tmp_path / 'o' / 'fs4x4_3seed_cd.json'
+    assert sm.main(['--out', str(out), '--eval-root', str(root), '--set', 'cd']) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines[-1] == 'FS4X4_3SEED=PASS rows=2 seeds=3'
+    assert [l.split()[1] for l in lines[:-1]] == ['key=fs2048x4x4', 'key=fs4096x4x4']
+    doc = json.loads(out.read_text())
+    assert doc['schema'] == 'fs4x4-3seed-1128 final' and doc['episodes'] == 692
+    assert doc['verdict'] == 'FS4X4_3SEED=PASS rows=2 seeds=3'
+    assert list(doc['seed_rows']) == ['fs2048x4x4', 'fs4096x4x4']
+    for key, prefix in (('fs2048x4x4', 'fs4x4-c'), ('fs4096x4x4', 'fs4x4-d')):
+        row = doc['seed_rows'][key]
+        assert set(row) == {'name', 'seed7', 'seed0', 'seed42', 'mean_pct', 'sd_pct'}
+        pcts = [SUCC_CD[f'{prefix}-s{s}'] / 692 * 100 for s in (7, 0, 42)]
+        for s in (7, 0, 42):
+            it = row[f'seed{s}']
+            assert it['run'] == f'{prefix}-s{s}' and it['success'] == SUCC_CD[it['run']] and it['pass'] is True
+        assert row['mean_pct'] == round(statistics.mean(pcts), 2)
+        assert row['sd_pct'] == round(statistics.stdev(pcts), 2)
+
+
+def test_cd_ignores_ab_runs(tmp_path):
+    # 只有 a/b 目录时 --set cd 全部 missing；只有 c/d 时缺省 ab 全部 missing
+    for run, s in SUCC.items():
+        write_run(tmp_path, run, s)
+    doc, ok = sm.summarize(tmp_path, 'cd')
+    assert not ok and doc['verdict'].count('eval692_missing') == 6 and 'fs4x4-c-s7:eval692_missing' in doc['verdict']
+    doc_ab, ok_ab = sm.summarize(tmp_path)
+    assert ok_ab and doc_ab['schema'] == 'fs4x4-3seed-1127 final'
+
+
+def test_cd_fail_case(tmp_path):
+    for run, s in SUCC_CD.items():
+        write_run(tmp_path, run, s, **(dict(episodes=600) if run == 'fs4x4-d-s0' else {}))
+    doc, ok = sm.summarize(tmp_path, 'cd')
+    assert not ok and 'fs4x4-d-s0:eval692_bad_fields' in doc['verdict']
+    assert doc['seed_rows']['fs4096x4x4']['mean_pct'] is None
+    assert doc['seed_rows']['fs2048x4x4']['mean_pct'] is not None
