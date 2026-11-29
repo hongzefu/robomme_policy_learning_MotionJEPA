@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-11-29T03:20:00Z",
-    "America/New_York": "2026-11-28T22:20:00-0500"
+    "utc": "2026-11-29T03:25:00Z",
+    "America/New_York": "2026-11-28T22:25:00-0500"
   },
   "repo": {
     "branch": "v20-4task-modul-fs4x4-512-1024-60k",
-    "base_head": "5cd4efd5"
+    "base_head": "3048da09"
   },
   "freeze": {
     "active": false,
@@ -523,7 +523,7 @@
       },
       "state": "running",
       "state_changed_at": "2026-11-29T03:20:00Z",
-      "state_reason": "开工：派 S5（训练侧）/S6（评估侧）放开 2048/4096",
+      "state_reason": "Beta 3048da09 起跑：G0（90+66 passed）、G3（LAUNCH_CONTRACT=PASS 2048/4096）PASS；fs4-chain2 执行 G4/G5/训练 C/训练 D/3 对评估/汇总；fs4-incC/incD 增量上传",
       "owner": {
         "session": "https://claude.ai/code/session_01WvPQiR7GnmQVaAs4wiHXLR",
         "host": "ip-10-242-11-177"
@@ -536,7 +536,7 @@
           "what": "G0–G5 闸门（C、D 各一）",
           "evidence": "LAUNCH_CONTRACT=PASS budget=2048/4096；SMOKE20=PASS×2；FS4X4_G5=PASS×2",
           "where": "v1-store/logs/fs4x4-chain-cd.log",
-          "status": "pending"
+          "status": "partial"
         },
         {
           "what": "训练 C、D 各 50k",
@@ -558,7 +558,23 @@
         }
       ],
       "long_tail": [],
-      "running_handles": [],
+      "running_handles": [
+        {
+          "tmux": "fs4-chain2",
+          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-chain-cd.log",
+          "done_line": "FS4X4_CHAIN=DONE"
+        },
+        {
+          "tmux": "fs4-incC",
+          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-incC.log",
+          "done_line": "INC_END"
+        },
+        {
+          "tmux": "fs4-incD",
+          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-incD.log",
+          "done_line": "INC_END"
+        }
+      ],
       "authorizations": [
         {
           "kind": "go",
@@ -570,9 +586,9 @@
       "pending_decisions": [],
       "next_steps": [
         {
-          "what": "S5/S6 合入、G0–G3、起 fs4-chain2",
-          "command": "见 1128 计划第二部分 runbook",
-          "verdict_line": "LAUNCH_CONTRACT=PASS budget=4096 frames=256"
+          "what": "盯链至 FS4X4_CHAIN=DONE；训练结束写 result.md；评估后写 docs/training-doc/fs4x4-3seed-1128/final.md",
+          "command": "巡检 bash v1-store/jobs/fs4x4-1128/health.sh",
+          "verdict_line": "FS4X4_3SEED=PASS rows=2 seeds=3"
         }
       ]
     }
