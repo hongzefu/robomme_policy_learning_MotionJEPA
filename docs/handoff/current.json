@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-11-27T19:40:00Z",
-    "America/New_York": "2026-11-27T14:40:00-0500"
+    "utc": "2026-11-29T02:55:00Z",
+    "America/New_York": "2026-11-28T21:55:00-0500"
   },
   "repo": {
     "branch": "v20-4task-modul-fs4x4-512-1024-60k",
@@ -460,9 +460,9 @@
         "file": "1127-4task-modul-fs4x4-512-1024-60k-plan.md",
         "sha": "49d01f8c"
       },
-      "state": "running",
-      "state_changed_at": "2026-11-27T19:05:00Z",
-      "state_reason": "Beta 6184ff03 起跑：G0–G3 PASS，触发链 fs4-chain 执行 G4/G5/训练 A/训练 B/3 对评估/汇总；增量上传 fs4-incA/incB",
+      "state": "closed",
+      "state_changed_at": "2026-11-29T02:55:00Z",
+      "state_reason": "两组 50k 训练与 6 次评估完成：A 44.94±0.95、B 47.11±0.95（FS4X4_3SEED=PASS）；ckpt 两桶读回校验 PASS；无在跑句柄、无长尾",
       "owner": {
         "session": "https://claude.ai/code/session_01WvPQiR7GnmQVaAs4wiHXLR",
         "host": "ip-10-242-11-177"
@@ -471,47 +471,31 @@
       "pre_handoff": [
         {
           "what": "G0–G5 闸门",
-          "evidence": "G1/G2 FS4X4_CHECK=PASS failed=none（fs4x4-check-7ad7d742.log）；G3 LAUNCH_CONTRACT=PASS budget=512/1024；G4/G5 待链内完成",
-          "where": "v1-store/logs/fs4x4-*",
-          "status": "partial"
+          "evidence": "FS4X4_CHECK=PASS failed=none；LAUNCH_CONTRACT=PASS budget=512/1024；SMOKE20=PASS×2；FS4X4_G5=PASS",
+          "where": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-chain.log",
+          "status": "pass"
         },
         {
           "what": "训练 A、B 各 50k",
-          "evidence": "两份日志 EXIT_CODE=0，50000 存在",
-          "where": "v1-store/train-runs/mme_vla_suite_b128_80k/v2-1600ep-m{32,64}x4x4-modul-b128-50k",
-          "status": "pending"
+          "evidence": "FS4X4_TRAIN=PASS steps=50001 ckpts=10 ×2，EXIT_CODE=0",
+          "where": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/v2-1600ep-m{32,64}x4x4-modul-b128-50k.log",
+          "status": "pass"
         },
         {
-          "what": "3 对 6 次 692 局评估与三 seed 汇总",
-          "evidence": "6×EVAL692=PASS；FS4X4_3SEED=PASS rows=2 seeds=3",
-          "where": "docs/training-doc/fs4x4-3seed-1127",
-          "status": "pending"
+          "what": "3 对 6 次评估与三 seed 汇总",
+          "evidence": "FS4X4_EVAL_PAIRS=PASS done=6；FS4X4_3SEED=PASS rows=2 seeds=3；FS4X4_CHAIN=DONE",
+          "where": "docs/training-doc/fs4x4-3seed-1127/final.md",
+          "status": "pass"
         },
         {
           "what": "ckpt 上传读回",
-          "evidence": "HF_VERIFY=PASS",
-          "where": "HongzeFu/robomme-vla-4task-modul-m{32,64}x4x4-50k-v1",
-          "status": "pending"
+          "evidence": "A HF_VERIFY=PASS objects=209；B HF_VERIFY_RECHECK=PASS objects=205 path_size_mismatches=0",
+          "where": "docs/training-doc/fs4x4-3seed-1127/records/incB-hf-verify-recheck.txt",
+          "status": "pass"
         }
       ],
       "long_tail": [],
-      "running_handles": [
-        {
-          "tmux": "fs4-chain",
-          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-chain.log",
-          "done_line": "FS4X4_CHAIN=DONE"
-        },
-        {
-          "tmux": "fs4-incA",
-          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-incA.log",
-          "done_line": "INC_END"
-        },
-        {
-          "tmux": "fs4-incB",
-          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-incB.log",
-          "done_line": "INC_END"
-        }
-      ],
+      "running_handles": [],
       "authorizations": [
         {
           "kind": "go",
@@ -520,12 +504,15 @@
           "scope": "1127-4task-modul-fs4x4-512-1024-60k-plan.md@49d01f8c 全部步骤（第四节代码、G0–G5、两次 50k 训练、3 对评估、上传）"
         }
       ],
-      "pending_decisions": [],
+      "pending_decisions": [
+        "B3 其余部分（128 帧×16、推理延迟/FLOPs 对比）是否做，待用户决定",
+        "v1-store/jobs/fs4x4-1127 与评估 worktree /scratch/hongze/worktrees/fs4x4-ev 是否保留，待用户决定"
+      ],
       "next_steps": [
         {
-          "what": "盯链至 FS4X4_CHAIN=DONE；每个训练结束写 result.md；全部评估后写 docs/training-doc/fs4x4-3seed-1127/final.md",
-          "command": "tail -F /scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-chain.log；巡检 bash v1-store/jobs/fs4x4-1127/health.sh",
-          "verdict_line": "FS4X4_3SEED=PASS rows=2 seeds=3"
+          "what": "稿件会话把 A/B 两行加入 B3 回复与预算扫描图表",
+          "command": "读 docs/training-doc/fs4x4-3seed-1127/final.md 与 fs4x4_3seed.json",
+          "verdict_line": "—"
         }
       ]
     }

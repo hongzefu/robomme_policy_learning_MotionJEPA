@@ -246,3 +246,11 @@ workflow `wf_09b13830-86b` 审查 `decd3e26`：6 个维度各派 1 个 sonnet �
 | 链脚本三处 | 汇总裸 `uv run` → `uv run --no-project`；preflight 增加评估 worktree `v1-store` 软链核对；等 GPU 阈值每卡 <2000 MiB → 8 卡全 0（与 runner 一致） | 合并后审查 F1–F3；主会话修改，另派 sonnet 快审 |
 | G1/G2 | 计划在 S2 合入后跑 → 先用 S2 worktree 脚本只读跑全量，修复后用 7ad7d742 再跑一次 | 只读、全绝对路径；两次均 `FS4X4_CHECK=PASS failed=none`，以 `v1-store/logs/fs4x4-check-7ad7d742.log` 为准 |
 | 4×4 表拉回 | 估计 15–40 分钟 → 实际 46 秒（19:20:30Z→19:21:16Z），37 文件 78,349,606,034 字节，sha 与上传清单全对 | 首次起 tmux 时脚本未写入致 127 退出（日志 `fs4x4-fetch.try0.log`），无数据写入，重起成功 |
+
+## 实施结果（2026-11-28 美东追加，不改写上文）
+
+- **训练**：A（32×4×4，512）美东 11-27 14:59 → 11-28 04:27，0.964 s/步；B（64×4×4，1024）11-28 04:27 → 18:12，0.9835 s/步；两组 `FS4X4_TRAIN=PASS steps=50001 ckpts=10`、`EXIT_CODE=0`。
+- **评估（ckpt 50000，692 局，seed 7/0/42，本机 v42 栈配对）**：A = 312/317/304 局，**44.94 ± 0.95%**；B = 319/332/327 局，**47.11 ± 0.95%**；对照 Table I 8×8 同预算 A′ 32.03 ± 1.45、B′ 40.90 ± 1.00（seed 7 为 GL，跨平台参考）。6 次均 `new_errors=0 retried=0`，`FS4X4_3SEED=PASS rows=2 seeds=3`，`FS4X4_CHAIN=DONE`（美东 11-28 21:44）。
+- **上传**：A `HF_VERIFY=PASS objects=209`；B 原 `HF_VERIFY=FAIL`（桶 `total_files` 统计滞后 204→205），逐文件路径/字节复核 `HF_VERIFY_RECHECK=PASS objects=205 path_size_mismatches=0`，10 份 ckpt 均 `STEP_VERIFY=PASS`。
+- **计划外事件**：① 首次起拉回 tmux 脚本未写入致 127 退出（无数据写入，重起成功）；② 巡检脚本两处误报修正（步数大小写；评估期改看评估目录写入）；③ 上传包装器末尾计数核对无重试，遇统计滞后误报 FAIL（数据无损，留作已知缺陷，未改代码）。
+- 详见 `docs/training-doc/fs4x4-3seed-1127/final.md`（含逐任务表与运行记录）。

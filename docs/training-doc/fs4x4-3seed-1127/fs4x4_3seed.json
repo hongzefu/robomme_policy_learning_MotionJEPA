@@ -1,0 +1,54 @@
+{
+  "schema": "fs4x4-3seed-1127 final",
+  "episodes": 692,
+  "sd": "sample stdev over 3 values",
+  "seed_rows": {
+    "fs512x4x4": {
+      "name": "FrameSamp 512 (32 frames x 4x4) modulation",
+      "seed7": {
+        "run": "fs4x4-a-s7",
+        "eval692": "EVAL692=PASS episodes=692 success=312 rate=0.4509 preseeded_errors=9 new_errors=0 retried=0 expect_motion_stats=0",
+        "success": 312,
+        "pass": true
+      },
+      "seed0": {
+        "run": "fs4x4-a-s0",
+        "eval692": "EVAL692=PASS episodes=692 success=317 rate=0.4581 preseeded_errors=9 new_errors=0 retried=0 expect_motion_stats=0",
+        "success": 317,
+        "pass": true
+      },
+      "seed42": {
+        "run": "fs4x4-a-s42",
+        "eval692": "EVAL692=PASS episodes=692 success=304 rate=0.4393 preseeded_errors=9 new_errors=0 retried=0 expect_motion_stats=0",
+        "success": 304,
+        "pass": true
+      },
+      "mean_pct": 44.94,
+      "sd_pct": 0.95
+    },
+    "fs1024x4x4": {
+      "name": "FrameSamp 1024 (64 frames x 4x4) modulation",
+      "seed7": {
+        "run": "fs4x4-b-s7",
+        "eval692": "EVAL692=PASS episodes=692 success=319 rate=0.4610 preseeded_errors=9 new_errors=0 retried=0 expect_motion_stats=0",
+        "success": 319,
+        "pass": true
+      },
+      "seed0": {
+        "run": "fs4x4-b-s0",
+        "eval692": "EVAL692=PASS episodes=692 success=332 rate=0.4798 preseeded_errors=9 new_errors=0 retried=0 expect_motion_stats=0",
+        "success": 332,
+        "pass": true
+      },
+      "seed42": {
+        "run": "fs4x4-b-s42",
+        "eval692": "EVAL692=PASS episodes=692 success=327 rate=0.4725 preseeded_errors=9 new_errors=0 retried=0 expect_motion_stats=0",
+        "success": 327,
+        "pass": true
+      },
+      "mean_pct": 47.11,
+      "sd_pct": 0.95
+    }
+  },
+  "verdict": "FS4X4_3SEED=PASS rows=2 seeds=3"
+}
