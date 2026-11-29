@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-11-29T03:25:00Z",
-    "America/New_York": "2026-11-28T22:25:00-0500"
+    "utc": "2026-11-29T22:50:00Z",
+    "America/New_York": "2026-11-29T17:50:00-0500"
   },
   "repo": {
     "branch": "v20-4task-modul-fs4x4-512-1024-60k",
@@ -552,9 +552,9 @@
         },
         {
           "what": "ckpt 上传读回",
-          "evidence": "HF_VERIFY=PASS ×2",
+          "evidence": "C HF_VERIFY=PASS objects=217 bytes=118787436460；D 上传在 step 15000 遇 HF 403「exceeded your public storage space」（公开桶合计约 10.78 TB），5000/10000 已 STEP_VERIFY=PASS，fs4-incD EXIT_CODE=1",
           "where": "HongzeFu/robomme-vla-4task-modul-m{128,256}x4x4-50k-v1",
-          "status": "pending"
+          "status": "blocked"
         }
       ],
       "long_tail": [],
@@ -568,11 +568,6 @@
           "tmux": "fs4-incC",
           "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-incC.log",
           "done_line": "INC_END"
-        },
-        {
-          "tmux": "fs4-incD",
-          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-incD.log",
-          "done_line": "INC_END"
         }
       ],
       "authorizations": [
@@ -583,7 +578,9 @@
           "scope": "1128-4task-modul-fs4x4-2048-4096-50k-plan.md@5cd4efd5 全部步骤"
         }
       ],
-      "pending_decisions": [],
+      "pending_decisions": [
+        "D 组 ckpt 上传被 HF 公开存储配额（403）挡住：需用户决定删除哪些旧公开桶或升级订阅；决定后用 run_fs4x4_ckpt_export.sh v2-1600ep-m256x4x4-modul-b128-50k 续传（.done 续传会跳过已校验的 5000/10000）。本地 ckpt 全留，不影响训练与评估"
+      ],
       "next_steps": [
         {
           "what": "盯链至 FS4X4_CHAIN=DONE；训练结束写 result.md；评估后写 docs/training-doc/fs4x4-3seed-1128/final.md",
