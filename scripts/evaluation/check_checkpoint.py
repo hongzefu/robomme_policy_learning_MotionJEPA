@@ -57,6 +57,13 @@ FS4X4A_YAML = 'src/mme_vla_suite/models/config/robomme/perceptual-framesamp-modu
 FS4X4A_RESOLVED_SHA256 = '823c3948e75a9335ace3f250d0255e6a8618e8ecf0bb77c65af65077349d199a'
 FS4X4B_YAML = 'src/mme_vla_suite/models/config/robomme/perceptual-framesamp-modul-64frame-4x4.yaml'
 FS4X4B_RESOLVED_SHA256 = '0e47ee6566a53011d96d4577217653a93370101b3222adbf0bdc7584dbefcdb4'
+# 1128 计划（1128-4task-modul-fs4x4-2048-4096-50k-plan.md）C/D 组：同上 4×4 modulation、motion 关闭，只改 budget。
+# 两份 YAML 与训练分支逐字节相同；resolved_sha256 由 S6 在评估分支以 `check_checkpoint.py --resolved-sha256 <yaml>` 复算
+# （同一命令对 32frame-4x4 复算得已登记的 823c3948…，算法一致）。正式 run 与冒烟 run 共用同一 YAML，故同值。
+FS4X4C_YAML = 'src/mme_vla_suite/models/config/robomme/perceptual-framesamp-modul-128frame-4x4.yaml'
+FS4X4C_RESOLVED_SHA256 = '4fbd7682f39b93b5edee0b5369cec010aa2d17d9e8ac8fb9044f013d54811758'
+FS4X4D_YAML = 'src/mme_vla_suite/models/config/robomme/perceptual-framesamp-modul-256frame-4x4.yaml'
+FS4X4D_RESOLVED_SHA256 = '79efab20a7402580049ed818283ac04dbedc509f7f532f35e4e5a7477ef24ca2'
 
 
 def assert_integration(cfg, run):
@@ -286,6 +293,31 @@ RUNS = {
     'fs4b-smoke20': dict(
         steps=('19',), motion=False, config='mme_vla_suite_b128_80k', budget=1024, token_per_image=16,
         resolved_sha256=FS4X4B_RESOLVED_SHA256,
+        norm_stats_sha256='856c75ea504bd104c552027987b98a512d2d0b406738a7a8a500ada96d8ed173',
+    ),
+    # ── 1128 计划（1128-4task-modul-fs4x4-2048-4096-50k-plan.md）C/D 组：字段口径同上面 1127 的 4×4 条目，只改 budget。
+    # C 正式：budget 2048 = 128 帧 × 16
+    'v2-1600ep-m128x4x4-modul-b128-50k': dict(
+        steps=('50000',), motion=False, config='mme_vla_suite_b128_80k', budget=2048, token_per_image=16,
+        resolved_sha256=FS4X4C_RESOLVED_SHA256,
+        norm_stats_sha256='856c75ea504bd104c552027987b98a512d2d0b406738a7a8a500ada96d8ed173',
+    ),
+    # D 正式：budget 4096 = 256 帧 × 16
+    'v2-1600ep-m256x4x4-modul-b128-50k': dict(
+        steps=('50000',), motion=False, config='mme_vla_suite_b128_80k', budget=4096, token_per_image=16,
+        resolved_sha256=FS4X4D_RESOLVED_SHA256,
+        norm_stats_sha256='856c75ea504bd104c552027987b98a512d2d0b406738a7a8a500ada96d8ed173',
+    ),
+    # C 冒烟 fs4c-smoke20/19
+    'fs4c-smoke20': dict(
+        steps=('19',), motion=False, config='mme_vla_suite_b128_80k', budget=2048, token_per_image=16,
+        resolved_sha256=FS4X4C_RESOLVED_SHA256,
+        norm_stats_sha256='856c75ea504bd104c552027987b98a512d2d0b406738a7a8a500ada96d8ed173',
+    ),
+    # D 冒烟 fs4d-smoke20/19
+    'fs4d-smoke20': dict(
+        steps=('19',), motion=False, config='mme_vla_suite_b128_80k', budget=4096, token_per_image=16,
+        resolved_sha256=FS4X4D_RESOLVED_SHA256,
         norm_stats_sha256='856c75ea504bd104c552027987b98a512d2d0b406738a7a8a500ada96d8ed173',
     ),
 }

@@ -9,39 +9,65 @@
 #                                              判定行 FS4X4_G5=PASS|FAIL
 #   fs4x4_eval_pairs.sh                        正式 3 对：(A s0, A s42)、(B s0, B s42)、(A s7, B s7)；
 #                                              判定行 FS4X4_EVAL_PAIRS=PASS done=6 | FAIL done=<n> failed=<列表>
+#   fs4x4_eval_pairs.sh --set cd [--dry-run | --g6b <ckpt> <budget>]
+#                                              1128 计划 C/D 组（2048 / 4096 位）：键 c/d、RUN_NAME fs4x4-{c,d}-s{7,0,42}、
+#                                              3 对 (C s0, C s42)、(D s0, D s42)、(C s7, D s7)，占位目录根 v1-store/jobs/fs4x4-1128；
+#                                              --g6b 只接受 2048/4096。缺省 --set ab（1127 的 A/B，行为不变）。
 # 每对两次同卡并行：共用 EVAL_SLOT_DIR、EVAL_GPU_CAP=4、EVAL_SHARDS=16、EVAL_PER_GPU=2、EVAL_MEM_FRACTION=0.2，
 # EVAL_SHARD_BASE 0 / 16，两次起跑间隔 20 秒。已有 EVAL692=PASS 的 RUN_NAME 跳过（幂等）。
 # 评估目录 = <本 worktree>/v1-store/evaluation/<RUN_NAME>（local_692_pool.sh 按 EVAL_REPO 落盘，与 t1s 同口径：
 # 评估 worktree 的 v1-store 必须是指向主检出 v1-store 的软链，非 dry-run 时核对，不符即拒绝起跑）。
 set -uo pipefail
+# --set ab|cd 只在参数开头解析，缺省 ab；其余参数原样交给下面的 case
+SET=ab
+if [[ "${1:-}" == --set ]]; then
+  SET="${2:-}"; shift 2 || { echo "--set 需要 ab|cd"; exit 2; }
+  [[ $SET == ab || $SET == cd ]] || { echo "未知 --set $SET（只认 ab|cd）"; exit 2; }
+fi
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MAIN=/scratch/hongze/robomme_policy_learning_MotionJEPA
 TR=$MAIN/v1-store/train-runs/mme_vla_suite_b128_80k
 LOGS=$MAIN/v1-store/logs
-JOBS=$MAIN/v1-store/jobs/fs4x4-1127
+if [[ $SET == cd ]]; then JOBS=$MAIN/v1-store/jobs/fs4x4-1128; else JOBS=$MAIN/v1-store/jobs/fs4x4-1127; fi
 EVROOT=$W/v1-store/evaluation
 ENTRY=scripts/evaluation/local_692_pool.sh
 POLICY_CONFIG=mme_vla_suite_b128_80k
 FILT='LOCAL692_START|LOCAL692_DONE|EVAL692=|EVAL_LOAD_SMOKE=|SHARD_EXIT_CODE=[1-9]|SLOT_REFUSED|拒绝|停止起跑|未在占位文件登记|不属于已登记分片|Traceback|out of memory|RESOURCE_EXHAUSTED|E0_GATE=FAIL'
-RUNS_ALL=(fs4x4-a-s0 fs4x4-a-s42 fs4x4-b-s0 fs4x4-b-s42 fs4x4-a-s7 fs4x4-b-s7)
+if [[ $SET == cd ]]; then
+  RUNS_ALL=(fs4x4-c-s0 fs4x4-c-s42 fs4x4-d-s0 fs4x4-d-s42 fs4x4-c-s7 fs4x4-d-s7)
+else
+  RUNS_ALL=(fs4x4-a-s0 fs4x4-a-s42 fs4x4-b-s0 fs4x4-b-s42 fs4x4-a-s7 fs4x4-b-s7)
+fi
 pp(){ echo "$1/src:$1:$1/third_party/robomme_benchmark/src:$1/packages/openpi-client/src"; }
 
-# cfg <a|b>：设 CKPT POLICY ENVV（数组）
+# cfg <a|b|c|d>：设 CKPT POLICY ENVV（数组）；a/b 只在 --set ab、c/d 只在 --set cd 下可用
 cfg(){
-  case $1 in
-    a) CKPT=$TR/v2-1600ep-m32x4x4-modul-b128-50k/50000; POLICY=perceptual-framesamp-modul-32frame-4x4;;
-    b) CKPT=$TR/v2-1600ep-m64x4x4-modul-b128-50k/50000; POLICY=perceptual-framesamp-modul-64frame-4x4;;
+  case $SET:$1 in
+    ab:a) CKPT=$TR/v2-1600ep-m32x4x4-modul-b128-50k/50000; POLICY=perceptual-framesamp-modul-32frame-4x4;;
+    ab:b) CKPT=$TR/v2-1600ep-m64x4x4-modul-b128-50k/50000; POLICY=perceptual-framesamp-modul-64frame-4x4;;
+    cd:c) CKPT=$TR/v2-1600ep-m128x4x4-modul-b128-50k/50000; POLICY=perceptual-framesamp-modul-128frame-4x4;;
+    cd:d) CKPT=$TR/v2-1600ep-m256x4x4-modul-b128-50k/50000; POLICY=perceptual-framesamp-modul-256frame-4x4;;
     *) echo "未知行键 $1"; return 2;;
   esac
   ENVV=(PYTHONPATH="$(pp "$W")" EXPECT_MOTION_STATS=0 MMEVLA_MOTION_OVERFLOW= POLICY=$POLICY POLICY_CONFIG=$POLICY_CONFIG)
 }
 
 # budget -> POLICY（G5 用）；冒烟 / 正式 run 根名 -> budget
-policy_of_budget(){ case $1 in 512) echo perceptual-framesamp-modul-32frame-4x4;; 1024) echo perceptual-framesamp-modul-64frame-4x4;; *) return 2;; esac; }
+policy_of_budget(){
+  case $SET:$1 in
+    ab:512) echo perceptual-framesamp-modul-32frame-4x4;;
+    ab:1024) echo perceptual-framesamp-modul-64frame-4x4;;
+    cd:2048) echo perceptual-framesamp-modul-128frame-4x4;;
+    cd:4096) echo perceptual-framesamp-modul-256frame-4x4;;
+    *) return 2;;
+  esac
+}
 budget_of_root(){
   case $1 in
     v2-1600ep-m32x4x4-modul-b128-50k|fs4a-smoke20) echo 512;;
     v2-1600ep-m64x4x4-modul-b128-50k|fs4b-smoke20) echo 1024;;
+    v2-1600ep-m128x4x4-modul-b128-50k|fs4c-smoke20) echo 2048;;
+    v2-1600ep-m256x4x4-modul-b128-50k|fs4d-smoke20) echo 4096;;
     *) return 2;;
   esac
 }
@@ -83,7 +109,11 @@ pair(){
   wait
 }
 
-PAIRS=("a0a42 a 0 a 42" "b0b42 b 0 b 42" "a7b7 a 7 b 7")
+if [[ $SET == cd ]]; then
+  PAIRS=("c0c42 c 0 c 42" "d0d42 d 0 d 42" "c7d7 c 7 d 7")
+else
+  PAIRS=("a0a42 a 0 a 42" "b0b42 b 0 b 42" "a7b7 a 7 b 7")
+fi
 
 case "${1:-}" in
   --dry-run)
@@ -137,5 +167,5 @@ case "${1:-}" in
     for nm in "${RUNS_ALL[@]}"; do if is_pass "$nm"; then done_n=$((done_n + 1)); else failed+=("$nm"); fi; done
     if (( ${#failed[@]} == 0 )); then echo "FS4X4_EVAL_PAIRS=PASS done=$done_n"; exit 0; fi
     echo "FS4X4_EVAL_PAIRS=FAIL done=$done_n failed=$(IFS=,; echo "${failed[*]}")"; exit 1;;
-  *) echo "用法：$0 [--dry-run | --g6b <ckpt> <budget>]"; exit 2;;
+  *) echo "用法：$0 [--set ab|cd] [--dry-run | --g6b <ckpt> <budget>]"; exit 2;;
 esac
