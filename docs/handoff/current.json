@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-11-30T13:30:00Z",
-    "America/New_York": "2026-11-30T08:30:00-0500"
+    "utc": "2026-11-30T16:12:00Z",
+    "America/New_York": "2026-11-30T11:12:00-0500"
   },
   "repo": {
     "branch": "v20-4task-modul-fs4x4-512-1024-60k",
@@ -560,11 +560,11 @@
           "status": "pass"
         },
         {
-          "what": "D 组 ckpt 上传读回（被 HF 公开存储配额 403 挡住，5000/10000 已校验）",
-          "tmux": "fs4-incD",
-          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-incD.log",
+          "what": "D 组 ckpt 续传读回（用户 11-30 同意删 5 桶后重起；5000/10000 已校验）",
+          "tmux": "fs4-incD2",
+          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-incD-r2.log",
           "done_line": "INC_END",
-          "status": "fail"
+          "status": "running"
         }
       ],
       "running_handles": [],
@@ -574,11 +574,15 @@
           "date": "2026-11-28",
           "quote": "预算 2048 4096都做 4*4的分辨率 给出最high level的方案 然后直接开始／把方案记录在md 然后做一次workflow对抗审查 然后直接开始／不再额外授权",
           "scope": "1128-4task-modul-fs4x4-2048-4096-50k-plan.md@5cd4efd5 全部步骤"
+        },
+        {
+          "kind": "hf_delete",
+          "date": "2026-11-30",
+          "quote": "同意（删除 1 tokendrop1024、2 framesamp1024-b64-80k、3 ctxarch-wanpool1024、4 ltmpi frozen-recall、5 4task ctx s2rgbstate）",
+          "scope": "上列 5 个桶；HF_CLEANUP=PASS deleted=5 before=55 after=50，BANNED_PRESENT=8/8，留档 /scratch/hongze/logs/hf-bucket-cleanup-20261130/"
         }
       ],
-      "pending_decisions": [
-        "D 组 ckpt 上传被 HF 公开存储配额（403）挡住：需用户决定删除哪些旧公开桶或升级订阅；决定后用 run_fs4x4_ckpt_export.sh v2-1600ep-m256x4x4-modul-b128-50k 续传（.done 续传会跳过已校验的 5000/10000）。本地 ckpt 全留，不影响训练与评估"
-      ],
+      "pending_decisions": [],
       "next_steps": [
         {
           "what": "盯链至 FS4X4_CHAIN=DONE；训练结束写 result.md；评估后写 docs/training-doc/fs4x4-3seed-1128/final.md",
