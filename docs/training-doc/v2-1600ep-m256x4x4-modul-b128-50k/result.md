@@ -10,6 +10,6 @@
 - **判定行**：`FS4X4_TRAIN=PASS run=v2-1600ep-m256x4x4-modul-b128-50k steps=50001 ckpts=10`，`EXIT_CODE=0`，`FS4X4_STEP=train_4096 PASS rc=0`。
 - **闸门**：G4 `SMOKE20=PASS steps=20 save_load=PASS`（fs4d-smoke20，256 帧 b128 FSDP8 未 OOM）；G5 `FS4X4_G5=PASS … EVAL_LOAD_SMOKE=PASS peak_mem_gb=73.8`。
 - **ckpt**：`v1-store/train-runs/mme_vla_suite_b128_80k/v2-1600ep-m256x4x4-modul-b128-50k/{5000,…,50000}`，共 111 G，本地全留。
-- **上传（未完成）**：tmux `fs4-incD` → 公开桶 `HongzeFu/robomme-vla-4task-modul-m256x4x4-50k-v1`，5000/10000 `STEP_VERIFY=PASS`；step 15000 遇 HF `403 Forbidden: You have exceeded your public storage space`，八次重试失败，`EXIT_CODE=1`（美东 11-29 17:4x）。账号公开桶合计约 10.78 TB；清理方案已交用户，待裁决后用同一包装器续传（已校验部分跳过）。见 `v1-store/jobs/fs4x4-1128/incD-blocked.txt`。
+- **上传**：公开桶 `HongzeFu/robomme-vla-4task-modul-m256x4x4-50k-v1`。首轮（tmux `fs4-incD`）传完 5000/10000（均 `STEP_VERIFY=PASS`）后，在 step 15000 遇 HF `403 Forbidden: You have exceeded your public storage space`，`EXIT_CODE=1`。美东 11-30 用户同意删除 5 个未完成/已放弃 run 的桶（约 98.4 GB，`HF_CLEANUP=PASS deleted=5 before=55 after=50`，禁删桶 8/8 完好，留档 `/scratch/hongze/logs/hf-bucket-cleanup-20261130/`），以 tmux `fs4-incD2` 续传（已校验部分跳过），15000…50000 均 `STEP_VERIFY=PASS`，末行 `HF_VERIFY=PASS objects=215 bytes=118787582619 mismatches=0`、`INC_END 2026-11-30T16:24:27Z`、`EXIT_CODE=0`（日志 `v1-store/logs/fs4x4-incD-r2.log`）。
 - **记录**：`v1-store/bench/v2-1600ep-m256x4x4-modul-b128-50k/`；训练日志 `v1-store/logs/v2-1600ep-m256x4x4-modul-b128-50k.log`。
-- **计划外事件**：上传配额阻塞（上条），不影响训练与评估。
+- **计划外事件**：上传配额阻塞，经用户裁决清理后续传完成（上条），不影响训练与评估。

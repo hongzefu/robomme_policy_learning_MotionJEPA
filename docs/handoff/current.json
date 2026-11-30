@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-11-30T16:12:00Z",
-    "America/New_York": "2026-11-30T11:12:00-0500"
+    "utc": "2026-11-30T16:30:00Z",
+    "America/New_York": "2026-11-30T11:30:00-0500"
   },
   "repo": {
     "branch": "v20-4task-modul-fs4x4-512-1024-60k",
@@ -521,9 +521,9 @@
         "file": "1128-4task-modul-fs4x4-2048-4096-50k-plan.md",
         "sha": "5cd4efd5"
       },
-      "state": "done",
-      "state_changed_at": "2026-11-30T13:30:00Z",
-      "state_reason": "C/D 训练与 6 次评估完成：C 47.21±0.60、D 44.17±0.82（FS4X4_3SEED=PASS）；D 组上传受 HF 公开配额阻塞，转长尾待裁决",
+      "state": "closed",
+      "state_changed_at": "2026-11-30T16:30:00Z",
+      "state_reason": "C/D 训练、6 次评估、两桶上传读回全部完成：C 47.21±0.60、D 44.17±0.82；D 上传经用户同意清理 5 桶后续传 HF_VERIFY=PASS objects=215",
       "owner": {
         "session": "https://claude.ai/code/session_01WvPQiR7GnmQVaAs4wiHXLR",
         "host": "ip-10-242-11-177"
@@ -560,11 +560,11 @@
           "status": "pass"
         },
         {
-          "what": "D 组 ckpt 续传读回（用户 11-30 同意删 5 桶后重起；5000/10000 已校验）",
+          "what": "D 组 ckpt 续传读回（HF_VERIFY=PASS objects=215 bytes=118787582619）",
           "tmux": "fs4-incD2",
           "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-incD-r2.log",
           "done_line": "INC_END",
-          "status": "running"
+          "status": "pass"
         }
       ],
       "running_handles": [],
@@ -585,9 +585,9 @@
       "pending_decisions": [],
       "next_steps": [
         {
-          "what": "盯链至 FS4X4_CHAIN=DONE；训练结束写 result.md；评估后写 docs/training-doc/fs4x4-3seed-1128/final.md",
-          "command": "巡检 bash v1-store/jobs/fs4x4-1128/health.sh",
-          "verdict_line": "FS4X4_3SEED=PASS rows=2 seeds=3"
+          "what": "稿件会话把 4×4 四档（512/1024/2048/4096）写进 B3 回复与预算扫描图",
+          "command": "读 docs/training-doc/fs4x4-3seed-1128/final.md",
+          "verdict_line": "—"
         }
       ]
     }
