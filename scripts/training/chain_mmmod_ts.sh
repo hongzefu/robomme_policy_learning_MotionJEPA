@@ -15,7 +15,8 @@
 #   train_<ts>   S1 runner --seed <ts>，输出 tee -a 到 v1-store/logs/<run>.log，末尾追加 EXIT_CODE=；
 #                判据 rc=0、输出含 MMTS_TRAIN=PASS run=<run>、日志末个 EXIT_CODE=0、10 份 ckpt（5000…50000）落盘完成
 #   g5_<ts>      本脚本 --g5（check_checkpoint.py 须 PARAM_TREE_EXACT=PASS n_ckpt=65 且 HISTORY_CONFIG=PASS … MOTION_ENABLED=PASS；
-#                再 local_692_pool.sh --g6b <ckpt 50000> 7 → EVAL_LOAD_SMOKE=PASS）→ MMTS_G5=PASS run=<run>
+#                再 local_692_pool.sh --g6b <ckpt 50000> 7 → EVAL_LOAD_SMOKE.txt 首行含 handshake=PASS 与 episodes=1；
+#                share2（写死的同卡 2 片×0.45）只记录不判，正式评估为 24×3×0.2）→ MMTS_G5=PASS run=<run>
 #   up_<ts>      起后台 tmux mmts-up2026 / mmts-up100 跑 run_mmts_ckpt_export.sh（只传 50000），不阻塞链；
 #                日志 v1-store/logs/mmts-up<ts>.log，完成行 HF_VERIFY=PASS（由主会话 Monitor，链不等它）
 #   eval_<ts>_s<seed>  本脚本 --eval：Table I mm-mod 口径单跑（照抄 t1s-lib.sh 的 run() 与 t1s-fix2.sh 的 s42-r3 取值
@@ -144,9 +145,28 @@ sub_eval() {
   echo "MMTS_EVAL=FAIL run=$nm eval692=$line log=$LOGS/$nm.log"; return 1
 }
 
+# G5 两处判据（单测按函数体抽出直接调用）
+g5_ck_judge() {  # $1 run $2 rc $3 check_checkpoint 日志
+  if [ "$2" != 0 ] || ! grep -qE '^PARAM_TREE_EXACT=PASS .*n_ckpt=65 ' "$3" \
+     || ! grep -qE '^HISTORY_CONFIG=PASS .*MOTION_ENABLED=PASS' "$3"; then
+    echo "MMTS_G5=FAIL run=$1 reason=check_checkpoint rc=$2 log=$3"; return 1
+  fi
+}
+# share2 是 local_692_pool.sh --g6b 写死的同卡 2 片 × 显存 0.45，mm-mod 在此配置 SAPIEN OOM；
+# 正式评估为 24 片×每卡 3 片×0.2，故只判 handshake=PASS 与 episodes=1，share2 原样记录不判
+g5_smoke_judge() {  # $1 run $2 g6b 名 $3 EVAL_LOAD_SMOKE.txt $4 日志
+  local line s2
+  line="$( [ -f "$3" ] && head -1 "$3" || echo missing)"
+  if [[ " $line " == *" handshake=PASS "* && " $line " == *" episodes=1 "* ]]; then
+    s2="$(tr ' ' '\n' <<< "$line" | grep -m1 '^share2=' | cut -d= -f2-)"
+    echo "MMTS_G5=PASS run=$1 g6b=$2 share2=${s2:-missing}(不判，正式评估为 24×3×0.2) eval_load_smoke=[$line]"; return 0
+  fi
+  echo "MMTS_G5=FAIL run=$1 g6b=$2 eval_load_smoke=$line log=$4"; return 1
+}
+
 # ════════ 子命令 --g5 <EVAL_WT> <ts> [--dry-run] ════════
 sub_g5() {
-  local W="$1" ts="$2" dry="${3:-0}" run ck base n nm cklog f line
+  local W="$1" ts="$2" dry="${3:-0}" run ck base n nm cklog f
   check_ts "$ts"; set_store "$dry"
   run="$(run_of "$ts")"; ck="$MAIN/v1-store/train-runs/mme_vla_suite_b128_80k/$run/50000"
   local ENVV=(PYTHONPATH="$(pp "$W")" POLICY=$POLICY)
@@ -155,7 +175,7 @@ sub_g5() {
     echo "DRY g5 ① cd $(q "$W") && source scripts/evaluation/env.sh && MMEVLA_V1_STORE=$MAIN/v1-store env ${ENVV[*]} JAX_PLATFORMS=cpu \"\${SERVER_UV[@]}\" scripts/evaluation/check_checkpoint.py $ck"
     echo "DRY g5   判据: PARAM_TREE_EXACT=PASS（n_ckpt=65）与 HISTORY_CONFIG=PASS … MOTION_ENABLED=PASS"
     echo "DRY g5 ② cd $(q "$W") && MMEVLA_V1_STORE=$MAIN/v1-store env ${ENVV[*]} RUN_NAME=$base-r<n> PYTHONUNBUFFERED=1 bash $ENTRY --g6b $ck 7"
-    echo "DRY g5   判据: <EVAL_WT>/v1-store/evaluation/$base-r<n>/EVAL_LOAD_SMOKE.txt 首行 EVAL_LOAD_SMOKE=PASS"
+    echo "DRY g5   判据: <EVAL_WT>/v1-store/evaluation/$base-r<n>/EVAL_LOAD_SMOKE.txt 首行含 handshake=PASS 与 episodes=1（share2 只记录不判）"
     echo "MMTS_G5=DRY run=$run"
     return 0
   fi
@@ -170,16 +190,11 @@ sub_g5() {
   ( cd "$W" && source scripts/evaluation/env.sh && env "${ENVV[@]}" JAX_PLATFORMS=cpu "${SERVER_UV[@]}" \
       scripts/evaluation/check_checkpoint.py "$ck" ) 2>&1 | tee "$cklog"
   local rc=${PIPESTATUS[0]}
-  if [ "$rc" != 0 ] || ! grep -qE '^PARAM_TREE_EXACT=PASS .*n_ckpt=65 ' "$cklog" \
-     || ! grep -qE '^HISTORY_CONFIG=PASS .*MOTION_ENABLED=PASS' "$cklog"; then
-    echo "MMTS_G5=FAIL run=$run reason=check_checkpoint rc=$rc log=$cklog"; return 1
-  fi
+  g5_ck_judge "$run" "$rc" "$cklog" || return 1
   ( cd "$W" && env "${ENVV[@]}" RUN_NAME="$nm" PYTHONUNBUFFERED=1 bash "$ENTRY" --g6b "$ck" 7 2>&1 \
       | tee "$LOGS/$nm.log" | grep --line-buffered -E "$FILT" | sed -u "s|^|[$nm] |" )
   f="$W/v1-store/evaluation/$nm/EVAL_LOAD_SMOKE.txt"
-  line="$( [ -f "$f" ] && head -1 "$f" || echo missing)"
-  if [[ "$line" == EVAL_LOAD_SMOKE=PASS* ]]; then echo "MMTS_G5=PASS run=$run g6b=$nm $line"; return 0; fi
-  echo "MMTS_G5=FAIL run=$run g6b=$nm eval_load_smoke=$line log=$LOGS/$nm.log"; return 1
+  g5_smoke_judge "$run" "$nm" "$f" "$LOGS/$nm.log"
 }
 
 case "${1:-}" in
