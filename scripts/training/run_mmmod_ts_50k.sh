@@ -3,10 +3,11 @@
 # 除训练 seed、步数（50001）与 exp-name 外，与原 run v2-1600ep-m8x8-modul-motion-b128-80k 完全一致：
 #   - 代码：主检出 HEAD 必须是原起跑提交 2f10473161b760f16d9240d3c2959ff326cde66b 且 clean（由主会话切换，本脚本只断言）；
 #   - argv：原 launch.actual.json 的 train_argv 去掉 --exp-name 后逐字照抄，再追加 --exp-name / --seed / --num-train-steps；
-#   - 环境：照抄原 runner v1-store/logs/mv2-prod-runner.sh 的环境设置，只有两处例外——
-#       ① TRAIN_TIMING_STEPS 不设（unset，等价 0，不开 jax.profiler trace），同时 unset TRAIN_TIMING_PROFILE / TF_PROFILER_TRACE_VIEWER_MAX_EVENTS；
-#       ② TRAIN_RECORD_DIR 与 MMEVLA_JAX_CACHE_DIR 按原规则换成新 run 名；
-#     不带原 runner 的 15 s nvidia-smi 采样（纯监控）。
+#   - 环境：照抄原 runner v1-store/logs/mv2-prod-runner.sh 的环境设置，含 export TRAIN_TIMING_STEPS=300（原 runner 第 25 行；
+#     G2 实测：seed 42 下设 300 时 step 0 的 loss/grad_norm/mem_enc_norm/param_norm 与原 run 逐位相同，不设时 grad_norm 与
+#     mem_enc_norm 偏 0.5%，计时开关会改数值，必须照抄）；原 runner 未设的 TRAIN_TIMING_PROFILE / TF_PROFILER_TRACE_VIEWER_MAX_EVENTS
+#     保持 unset。step_timing.jsonl 与 step_trace/ 由 train.py 写进 TRAIN_RECORD_DIR（与原 run 相同）。唯一例外：
+#     TRAIN_RECORD_DIR 与 MMEVLA_JAX_CACHE_DIR 按原规则换成新 run 名；不带原 runner 的 15 s nvidia-smi 采样（纯监控）。
 # 路径一律写死主检出绝对路径：本脚本可能从 v21 worktree 被调起，训练在主检出跑，不能按脚本位置推仓库根。
 #
 # 用法：
@@ -85,8 +86,10 @@ TRAIN_ARGS=(
   --num-train-steps "$STEPS"
 )
 
-# 2f104731 train.py / step_timing.py 读取的计时与 trace 开关，训练前一律 unset
-TIMING_UNSET=(TRAIN_TIMING_STEPS TRAIN_TIMING_PROFILE TF_PROFILER_TRACE_VIEWER_MAX_EVENTS)
+# 2f104731 train.py 读取的计时开关：照抄原 runner 设 300（改变数值，见文件头）
+TIMING_STEPS=300
+# 原 runner 未设置的计时 / trace 相关变量，训练前 unset
+TIMING_UNSET=(TRAIN_TIMING_PROFILE TF_PROFILER_TRACE_VIEWER_MAX_EVENTS)
 # 原 runner 的 unset（PYTHONPATH；JAX_PLATFORMS MMEVLA_MOTION_STORE WANDB_MODE），另加 UV_PROJECT_ENVIRONMENT（让 uv 用主检出 .venv）
 # 与数据侧放行开关（原 run 均未设置）
 OTHER_UNSET=(PYTHONPATH JAX_PLATFORMS MMEVLA_MOTION_STORE WANDB_MODE UV_PROJECT_ENVIRONMENT
@@ -301,8 +304,8 @@ printf 'MMTS_START run=%s seed=%s mode=%s train_head=%s start_utc=%s\n' "$RUN" "
 
 if [ "$MODE" = dry ]; then
   g0 || exit 1
-  printf 'MMTS_ENV unset=%s record_dir=%s jax_cache=%s xla_mem_fraction=0.95 run_root=%s\n' \
-    "$(IFS=,; echo "${TIMING_UNSET[*]},${OTHER_UNSET[*]}")" "$REC" "$JAX_CACHE" "$RUN_ROOT"
+  printf 'MMTS_ENV TRAIN_TIMING_STEPS=%s unset=%s record_dir=%s jax_cache=%s xla_mem_fraction=0.95 run_root=%s\n' \
+    "$TIMING_STEPS" "$(IFS=,; echo "${TIMING_UNSET[*]},${OTHER_UNSET[*]}")" "$REC" "$JAX_CACHE" "$RUN_ROOT"
   print_cmd
   exit 0
 fi
@@ -323,7 +326,8 @@ print_cmd
   test "$V1_STORE" = "$V1_STORE_ABS"
   export CUDA_CACHE_PATH="$V1_STORE/cache/cuda"
   export WANDB_DATA_DIR="$V1_STORE/cache/wandb-data" XDG_DATA_HOME="$V1_STORE/cache/xdg-data"
-  unset "${TIMING_UNSET[@]}"                                # 例外一：不设 TRAIN_TIMING_STEPS，不开 trace
+  export TRAIN_TIMING_STEPS="$TIMING_STEPS"                 # 照抄原 runner 第 25 行（改变数值，不得去掉）
+  unset "${TIMING_UNSET[@]}"
   unset "${OTHER_UNSET[@]}"
   export UV_CACHE_DIR="$V1_STORE/cache/uv" PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
   export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
@@ -333,8 +337,8 @@ print_cmd
   export MMEVLA_FRAMESAMP_SOURCE="$DS/source"
   export MMEVLA_FRAMESAMP_MANIFEST="$DS/meta/episode_manifest.json"
   test "$(nvidia-smi --id=0,1,2,3,4,5,6,7 --query-gpu=memory.used --format=csv,noheader,nounits | paste -sd+ | bc)" = "0"
-  printf 'RUN=%s\nSEED=%s\nTRAIN_HEAD=%s\nREPO=%s\nV1_STORE=%s\nTRAIN_RECORD_DIR=%s\nMMEVLA_JAX_CACHE_DIR=%s\nSTART_UTC=%s\n' \
-    "$RUN" "$SEED" "$TRAIN_HEAD" "$MAIN" "$V1_STORE" "$REC" "$JAX_CACHE" "$(date -u +%FT%TZ)"
+  printf 'RUN=%s\nSEED=%s\nTRAIN_HEAD=%s\nREPO=%s\nV1_STORE=%s\nTRAIN_RECORD_DIR=%s\nMMEVLA_JAX_CACHE_DIR=%s\nTRAIN_TIMING_STEPS=%s\nSTART_UTC=%s\n' \
+    "$RUN" "$SEED" "$TRAIN_HEAD" "$MAIN" "$V1_STORE" "$REC" "$JAX_CACHE" "$TRAIN_TIMING_STEPS" "$(date -u +%FT%TZ)"
 
   JAX_PLATFORMS=cpu uv run --no-sync python scripts/training/preflight_train_launch.py \
     --repo "$MAIN" --train-head "$TRAIN_HEAD" \

@@ -80,7 +80,11 @@ def test_dry_run_argv(seed):
     assert argv[:len(ORIG_TAIL)] == ORIG_TAIL
     assert argv[len(ORIG_TAIL):] == ["--exp-name", run_name, "--seed", seed, "--num-train-steps", "50001"]
     env_line = next(l for l in r.stdout.splitlines() if l.startswith("MMTS_ENV "))
-    assert "TRAIN_TIMING_STEPS" in env_line and "PYTHONPATH" in env_line
+    # 计时开关照抄原 runner 的 300（G2 实测会改变数值），不得出现在 unset 清单里
+    assert "TRAIN_TIMING_STEPS=300" in env_line
+    unset = next(t for t in env_line.split() if t.startswith("unset=")).split("=", 1)[1].split(",")
+    assert "TRAIN_TIMING_STEPS" not in unset
+    assert {"TRAIN_TIMING_PROFILE", "TF_PROFILER_TRACE_VIEWER_MAX_EVENTS", "PYTHONPATH"} <= set(unset)
     assert f"record_dir={V1}/bench/{run_name}" in env_line
     assert f"jax_cache={V1}/cache/jax/{run_name}" in env_line
     assert f"run_root={V1}/train-runs/mme_vla_suite_b128_80k/{run_name}" in env_line
