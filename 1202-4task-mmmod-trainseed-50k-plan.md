@@ -151,3 +151,24 @@ S1 与 S2 并发。各自合入 v21（`--no-ff`），合入前后各审查一次
 3. 三次训练（原 seed 42 + ts2026 + ts100）的总体均值、最小值、最大值。每次训练的值取它三个评估 seed 的均值。原 run 用 Table I 留档的 378/387/375。另附 9 个（训练 × 评估 seed）数值的均值与范围。
 4. 两次新训练各自的 `result.md`（步速、loss、ckpt、上传），放在 `docs/training-doc/v2-1600ep-m8x8-modul-motion-b128-50k-ts{2026,100}/`。
 5. 所有提交 sha 与留档路径。
+
+---
+
+# 实施中调整（开工后，起跑前 Workflow 审查 `wf_52e5ff11-34c` 之后）
+
+开工令（美东 12-01）：「seed用2026 100」「同意开始」「起跑前启动workflow 审查有没有问题」「尽可能一口气做到底 有问题提醒用户 但尽可能不要停」。
+
+起跑前 Workflow 审查共 5 个 sonnet agent，按四个维度审查后汇总：前提事实全部核实为真；阻塞 2 条、重要 5 条、次要 7 条。处置如下，均为同规模调整，不改训练语义：
+
+| 编号 | 旧 | 新 | 理由 |
+|---|---|---|---|
+| B1 | 主检出 `git checkout --detach 2f104731` | 加 `--recurse-submodules`，子模块回到 `856bc3a1`；`/.agentmetarules/` 写进 `.git/info/exclude`；写 `AGENTMETARULES_HOLD`。实测切换后 `git status --porcelain` 为空 | 两份提交的子模块指针不同，不处理会让工作区变脏，原 runner 和 preflight 的 clean 检查会失败 |
+| B2 | 第 1 对、第 2 对同卡配对（每次 16 片） | 6 次评估**全部单跑**，`EVAL_SHARDS=24 EVAL_PER_GPU=3 EVAL_MEM_FRACTION=0.2`，与 Table I 的 `t1s-mm-mod-s42-r3` 相同；顺序改为 s7(ts2026) → 训 ts100 → s7(ts100) → ts2026 s0 → ts2026 s42 → ts100 s0 → ts100 s42 | Table I 那批 mm-mod 同卡配对时 SAPIEN 渲染 OOM，seed 42 最终靠单跑 24×3 完成。评估总时长从约 11.2 h 变为约 12 h |
+| M1 | runner 和链放在仓库 scripts/ 下 | 仍放在 v21 分支；从 v21 的 worktree 用绝对路径调用，训练时 `cd` 进主检出 | 主检出停在 2f104731，看不到 v21 的文件 |
+| M2 | runner 只照抄 argv | 逐条照抄原 runner 的环境：`source $MAIN/scripts/training/paths.sh`（提供 `OPENPI_DATA_HOME`）、`unset PYTHONPATH`、`MMEVLA_FRAMESAMP_SOURCE`/`MANIFEST`、`XLA_PYTHON_CLIENT_MEM_FRACTION=0.95`、wandb.env，以及 preflight 全参数；每个 run 用独立的 `TRAIN_RECORD_DIR`（`v1-store/bench/<run>`）和 JAX 缓存目录 | 缺任何一项都会偏离第一次的口径，或者直接起跑失败 |
+| M3 | 评估沿用 t1s-lib 的 mm-mod 配置 | CWD 改为评估 worktree `/scratch/hongze/worktrees/mmts-ev`（基于 v21，`v1-store` 软链到主检出），`PYTHONPATH=pp(该 worktree)`，`MMEVLA_V1_STORE=<主检出>/v1-store`，CKPT 指向新 run 目录；每次评估把 EVAL_ENV 头行与 s42-r3 比对 | t1s-lib 的 mm-mod 配置 CWD 是主检出，训练期间主检出停在旧提交 |
+| M4 | 汇总时原 run 的 seed 7 取自 v13 分支 | 改为拼接 `primary700-motion50k-gl`（非 BinFill 11 组）和 `binfilldemo-motion50k-gl`（BinFill 3 组）的 `merged/progress.json`，断言合计 378/692 | v13 分支里没有 4task 的逐局记录 |
+| M5 | 兜底：ts2026 三个 seed「在第 1 对结束时就齐了」 | 链在起 train_100 之前判断：时刻晚于美东 12-04 03:00 就跳过 ts100，直接补评 ts2026 的 s0 和 s42（`MMTS_FALLBACK=SKIP_TS100`） | 原写法与用户指定的顺序矛盾 |
+| 次要 | G3 写的是「需要同步 venvs/wan」 | G3 实测同步完成，`ee719fb` 换成 `2a484ad`，`WAN_PIN=PASS`（审查读到时已同步）；稳态步时取 0.967 s/步；单跑评估实测 1.9–2.8 h；总时长上限约 41 h | 次要条目按事实更正 |
+
+时间重估（T0 约为美东 12-02 01:30）：训练 13.5 h → s7 约 2 h → 训练 13.5 h → s7 约 2 h → 4 次单跑约 8 h。全部完成约在美东 **12-03 16:00–19:00**，距截稿余量约 36 h。
