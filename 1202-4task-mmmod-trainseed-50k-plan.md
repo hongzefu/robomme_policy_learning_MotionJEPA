@@ -68,26 +68,26 @@ RSS 稿 Table I 每一行只训练过一次，表里的 ± 来自同一 checkpoi
 ## 3. 方案
 
 1. **训练代码**：在主检出 `git checkout --detach 2f104731`（原起跑提交，clean）后训练，用 `uv run --no-sync` 和现有 `.venv`。`uv.lock` 与 `pyproject.toml` 在 `2f104731` 与 `3048da09` 之间没有差异，环境不变。这样除训练 seed 外，代码与第一次逐字节相同。全部完成后主检出切回 `3048da09`。
-2. **只换 seed**：两次分别用 `--seed 1` 和 `--seed 2`（D1）。不用 7/0/42，免得和评估 seed 混淆。
+2. **只换 seed**：两次分别用 `--seed 2026` 和 `--seed 100`（D1，用户 12-01 美东指定「seed用2026 100」）。
 3. **训练长度**：`--num-train-steps 50001`，最后一份 ckpt 正好是 50000，与 Table I 评估位置相同，不多训一步。学习率调度由配置里的 `decay_steps=80000` 决定，与 `num_train_steps` 无关（train.py 只把它用在循环范围和末步保存上）；而且 peak 等于 decay，warmup 后恒为 5e-5。所以前 50k 步的训练语义与原 80k run 的前 50k 步相同。
-4. **run_name**（全新，不覆盖原 run）：`v2-1600ep-m8x8-modul-motion-b128-50k-ts1`、`v2-1600ep-m8x8-modul-motion-b128-50k-ts2`。产物落 `v1-store/train-runs/mme_vla_suite_b128_80k/<run>/{5000,…,50000}`，10 份 ckpt 本地全留。
+4. **run_name**（全新，不覆盖原 run）：`v2-1600ep-m8x8-modul-motion-b128-50k-ts2026`、`v2-1600ep-m8x8-modul-motion-b128-50k-ts100`。产物落 `v1-store/train-runs/mme_vla_suite_b128_80k/<run>/{5000,…,50000}`，10 份 ckpt 本地全留。
 5. **串行、各 8 卡**：两次训练串行，各用 8 卡 FSDP8、b128，与第一次相同。
 6. **顺序（用户 12-01 美东 22:2x 指定）**：
-   1. 训练 1（ts1）
-   2. ts1 用 seed 7 单跑一次评估
-   3. 训练 2（ts2）
-   4. ts2 用 seed 7 单跑一次评估
-   5. 第 1 对：ts1 的 seed 0 与 seed 42 同卡配对
-   6. 第 2 对：ts2 的 seed 0 与 seed 42 同卡配对
+   1. 训练 1（ts2026）
+   2. ts2026 用 seed 7 单跑一次评估
+   3. 训练 2（ts100）
+   4. ts100 用 seed 7 单跑一次评估
+   5. 第 1 对：ts2026 的 seed 0 与 seed 42 同卡配对
+   6. 第 2 对：ts100 的 seed 0 与 seed 42 同卡配对
 7. **评估口径**：4task 测试集 692 局，每局最多 2000 步；`POLICY=perceptual-framesamp-modul-8frame-8x8-motion`、`POLICY_CONFIG=mme_vla_suite_b128_80k`；`EXPECT_MOTION_STATS=1`、`MMEVLA_MOTION_OVERFLOW=resample`、`EXPECT_DEMO_INJECT=1`、`CHUNK_EPISODES=20`；9 局预标 error 计入分母；本机 demo 前缀库 `binfill-3b4de03a0b46`。单跑用 16 片，与 `t1s-mm-mod-s42-r3` 相同；配对时每次 16 片、每卡 2 片、`EVAL_GPU_CAP=4`、第二次 `EVAL_SHARD_BASE=16`，与 Table I 那批相同。
 8. **上传**：每次训练只把 step 50000 上传到新公开桶（D3）。HF 公开存储上次已撞过 403 配额，全量 20 份约 238 GB 大概率再撞；只传 50000 约需 24 GB。其余 ckpt 本地全留，以后再决定是否补传。
-9. **兜底**：时间只够一次时，照样交回那一次的完整结果；按顺序，ts1 的三个 seed 在「第 1 对」结束时就齐了。
+9. **兜底**：时间只够一次时，照样交回那一次的完整结果；按顺序，ts2026 的三个 seed 在「第 1 对」结束时就齐了。
 
 ## 4. 待用户裁决（括号内为默认）
 
 | 编号 | 事项 | 默认 |
 |---|---|---|
-| D1 | 两个新训练 seed 的取值 | **1 和 2** |
+| D1 | 两个新训练 seed 的取值 | **已定：2026 和 100**（用户原话「seed用2026 100」） |
 | D2 | 训练代码用哪个版本 | **原起跑提交 `2f104731`**；备选是当前 Beta `3048da09`，它在训练路径上多了 6 个文件、约 1300 行（e2e/Wan/4×4 分支） |
 | D3 | ckpt 上传范围 | **每次只传 step 50000**；备选全量 10 份，可能撞配额 |
 | D4 | 两次单跑评估用哪个评估 seed | **7**（Table I 第一列） |
@@ -110,7 +110,7 @@ RSS 稿 Table I 每一行只训练过一次，表里的 ± 来自同一 checkpoi
 | G0 | 主检出 `git status` 干净，切到 `2f104731`；8 卡显存为 0；两个目标 run 目录不存在；`/scratch` 剩余空间 ≥ 400 G | `MMTS_G0=PASS` |
 | G1 | 静态 sha 复核：framesamp store_meta、motion 表/index/store_meta、norm、resolved yaml（`9650f225…`，由 2f104731 解析） | `MMTS_G1=PASS` |
 | G1′ | **P-LINEAGE**：比对 encoder `wan-full1600-filter2-b176x4-72ep-a` 训练源 H5 的 sha256 集合与 VLA 库 `meta/input_manifest.json` 的 sha256 集合，两者须完全相等。比对写法照抄 `scripts/training/run_4task_e2eenc_50k.sh` 的 G0。两次 run 用同一个库，另须输出同库判定。FAIL 即停，不得 WAIVE | `DATA_LINEAGE=PASS … mismatches=0`，`PAIRED_RUNS_SAME_LIB=PASS` |
-| G2 | **等价性冒烟**：在 2f104731 上用 `--seed 42 --num-train-steps 2` 起一次（exp-name `mmts-eq42`，用后删），把 step 0 的 loss 和 grad_norm 与原训练 `records/metrics.full.jsonl` 对比：原值 loss hex `0x1.6bb5180000000p-4`（0.0887957513），grad_norm hex `0x1.1d1abc0000000p+0`。逐位一致，或相对差 ≤ 1e-5 才算通过（GPU 归约可能有非确定性）。用来确认环境与数据没有漂移。之后再用 `--seed 1` 起 2 步，确认 step 0 loss 与 seed 42 不同，即 seed 生效。 | `MMTS_EQ=PASS rel=<数>`，`MMTS_SEED_EFFECT=PASS` |
+| G2 | **等价性冒烟**：在 2f104731 上用 `--seed 42 --num-train-steps 2` 起一次（exp-name `mmts-eq42`，用后删），把 step 0 的 loss 和 grad_norm 与原训练 `records/metrics.full.jsonl` 对比：原值 loss hex `0x1.6bb5180000000p-4`（0.0887957513），grad_norm hex `0x1.1d1abc0000000p+0`。逐位一致，或相对差 ≤ 1e-5 才算通过（GPU 归约可能有非确定性）。用来确认环境与数据没有漂移。之后再用 `--seed 2026` 起 2 步，确认 step 0 loss 与 seed 42 不同，即 seed 生效。 | `MMTS_EQ=PASS rel=<数>`，`MMTS_SEED_EFFECT=PASS` |
 | G3 | `venvs/wan` 按 `scripts/dataset/wan/uv.lock` 用 `uv sync --frozen` 同步到 MotionJEPA `2a484ad`，同步后读回 `direct_url.json` 的 commit。纯 CPU 操作，与训练并行执行 | `WAN_PIN=PASS commit=2a484ad…` |
 | G5 | 每次训练结束后对新 ckpt 50000 跑 `check_checkpoint.py`（resolved sha、norm、motion 预算 160、`motion_source_run`、65 叶参数树），再跑一次评估加载冒烟 | `MMTS_G5=PASS run=<run>` |
 
@@ -131,14 +131,14 @@ S1 与 S2 并发。各自合入 v21（`--no-ff`），合入前后各审查一次
 - 链：tmux `mmts-chain`，日志 `v1-store/logs/mmts-chain.log`；训练日志 `v1-store/logs/<run>.log`；评估日志 `v1-store/logs/mmts-<ts>-s<seed>.log`。
 - 每份日志各挂一个 Monitor，过滤词：`FAIL|拒绝|失败|错误|找不到|Traceback|out of memory|RESOURCE_EXHAUSTED|EXIT_CODE=|PASS|EVAL692=`。
 - CronCreate 每小时巡检一次（避开 :00/:30），跑只读脚本 `v1-store/jobs/mmts-1202/health.sh`：核 tmux 存活、日志报错、训练日志静默超过 15 分钟、训练期 GPU 空转。
-- ckpt 上传：每次训练完成后在 tmux `mmts-up<n>` 上传 50000 并读回校验 sha（`HF_VERIFY=PASS`）。桶名为 `HongzeFu/robomme-vla-4task-modul-motion-50k-ts{1,2}-v1`，公开。
+- ckpt 上传：每次训练完成后在 tmux `mmts-up<n>` 上传 50000 并读回校验 sha（`HF_VERIFY=PASS`）。桶名为 `HongzeFu/robomme-vla-4task-modul-motion-50k-ts{2026,100}-v1`，公开。
 - 状态机：v21 `docs/handoff/current.json` 登记任务 `4t-mmmod-ts-50k`，状态从 planned 依次到 running、done。
 
 ## 4. 交接顺序与状态机登记
 
 - 任务 id：`4t-mmmod-ts-50k`。上游依赖：无，`4t-fs4x4-cd-50k` 已 closed，机器空闲。
 - 交接前必须完成：两次 `MMTS_TRAIN=PASS`、两次 `MMTS_G5=PASS`、6 次 `EVAL692=PASS`、`MMTS_3SEED=PASS`（汇总），以及主检出切回 `3048da09`。
-- 长尾：两份 ckpt 50000 的上传与读回校验（tmux `mmts-up1`、`mmts-up2`，完成行 `HF_VERIFY=PASS`）。
+- 长尾：两份 ckpt 50000 的上传与读回校验（tmux `mmts-up100026`、`mmts-up100`，完成行 `HF_VERIFY=PASS`）。
 - 下游：论文会话读取 `final.md` 的数据。
 - **是否登记进状态机，待用户回答（默认登记）。**
 
@@ -148,6 +148,6 @@ S1 与 S2 并发。各自合入 v21（`--no-ff`），合入前后各审查一次
 
 1. 每次训练 × 每个评估 seed 的成功局数 / 692。
 2. 逐任务逐难度成功率，列与 Table I 相同：BinFill E/M/H、RouteStick E/M/H/XH、VideoRepick E/M/XH、VideoUnmaskSwap E/M/H/XH。每次训练给三 seed 合计，也给逐 seed。
-3. 三次训练（原 seed 42 + ts1 + ts2）的总体均值、最小值、最大值。每次训练的值取它三个评估 seed 的均值。原 run 用 Table I 留档的 378/387/375。另附 9 个（训练 × 评估 seed）数值的均值与范围。
-4. 两次新训练各自的 `result.md`（步速、loss、ckpt、上传），放在 `docs/training-doc/v2-1600ep-m8x8-modul-motion-b128-50k-ts{1,2}/`。
+3. 三次训练（原 seed 42 + ts2026 + ts100）的总体均值、最小值、最大值。每次训练的值取它三个评估 seed 的均值。原 run 用 Table I 留档的 378/387/375。另附 9 个（训练 × 评估 seed）数值的均值与范围。
+4. 两次新训练各自的 `result.md`（步速、loss、ckpt、上传），放在 `docs/training-doc/v2-1600ep-m8x8-modul-motion-b128-50k-ts{2026,100}/`。
 5. 所有提交 sha 与留档路径。

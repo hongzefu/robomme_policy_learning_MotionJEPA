@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-11-29T03:20:00Z",
-    "America/New_York": "2026-11-28T22:20:00-0500"
+    "utc": "2026-12-02T03:45:00Z",
+    "america_new_york": "2026-12-01T22:45:00-05:00"
   },
   "repo": {
-    "branch": "v20-4task-modul-fs4x4-512-1024-60k",
-    "base_head": "5cd4efd5"
+    "branch": "v21-4task-mmmod-trainseed-50k",
+    "base_head": "885c0c8e"
   },
   "freeze": {
     "active": false,
@@ -521,9 +521,9 @@
         "file": "1128-4task-modul-fs4x4-2048-4096-50k-plan.md",
         "sha": "5cd4efd5"
       },
-      "state": "running",
-      "state_changed_at": "2026-11-29T03:20:00Z",
-      "state_reason": "开工：派 S5（训练侧）/S6（评估侧）放开 2048/4096",
+      "state": "closed",
+      "state_changed_at": "2026-11-30T16:30:00Z",
+      "state_reason": "C/D 训练、6 次评估、两桶上传读回全部完成：C 47.21±0.60、D 44.17±0.82；D 上传经用户同意清理 5 桶后续传 HF_VERIFY=PASS objects=215",
       "owner": {
         "session": "https://claude.ai/code/session_01WvPQiR7GnmQVaAs4wiHXLR",
         "host": "ip-10-242-11-177"
@@ -535,29 +535,38 @@
         {
           "what": "G0–G5 闸门（C、D 各一）",
           "evidence": "LAUNCH_CONTRACT=PASS budget=2048/4096；SMOKE20=PASS×2；FS4X4_G5=PASS×2",
-          "where": "v1-store/logs/fs4x4-chain-cd.log",
-          "status": "pending"
+          "where": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-chain-cd.log",
+          "status": "pass"
         },
         {
           "what": "训练 C、D 各 50k",
-          "evidence": "FS4X4_TRAIN=PASS steps=50001 ckpts=10 ×2",
-          "where": "v1-store/logs/v2-1600ep-m{128,256}x4x4-modul-b128-50k.log",
-          "status": "pending"
+          "evidence": "FS4X4_TRAIN=PASS steps=50001 ckpts=10 ×2，EXIT_CODE=0",
+          "where": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/v2-1600ep-m{128,256}x4x4-modul-b128-50k.log",
+          "status": "pass"
         },
         {
           "what": "3 对 6 次评估与三 seed 汇总",
-          "evidence": "FS4X4_EVAL_PAIRS=PASS done=6；FS4X4_3SEED=PASS rows=2 seeds=3",
-          "where": "docs/training-doc/fs4x4-3seed-1128",
-          "status": "pending"
-        },
-        {
-          "what": "ckpt 上传读回",
-          "evidence": "HF_VERIFY=PASS ×2",
-          "where": "HongzeFu/robomme-vla-4task-modul-m{128,256}x4x4-50k-v1",
-          "status": "pending"
+          "evidence": "FS4X4_EVAL_PAIRS=PASS done=6；FS4X4_3SEED=PASS rows=2 seeds=3；FS4X4_CHAIN=DONE",
+          "where": "docs/training-doc/fs4x4-3seed-1128/final.md",
+          "status": "pass"
         }
       ],
-      "long_tail": [],
+      "long_tail": [
+        {
+          "what": "C 组 ckpt 上传读回",
+          "tmux": "fs4-incC",
+          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-incC.log",
+          "done_line": "INC_END",
+          "status": "pass"
+        },
+        {
+          "what": "D 组 ckpt 续传读回（HF_VERIFY=PASS objects=215 bytes=118787582619）",
+          "tmux": "fs4-incD2",
+          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/fs4x4-incD-r2.log",
+          "done_line": "INC_END",
+          "status": "pass"
+        }
+      ],
       "running_handles": [],
       "authorizations": [
         {
@@ -565,14 +574,86 @@
           "date": "2026-11-28",
           "quote": "预算 2048 4096都做 4*4的分辨率 给出最high level的方案 然后直接开始／把方案记录在md 然后做一次workflow对抗审查 然后直接开始／不再额外授权",
           "scope": "1128-4task-modul-fs4x4-2048-4096-50k-plan.md@5cd4efd5 全部步骤"
+        },
+        {
+          "kind": "hf_delete",
+          "date": "2026-11-30",
+          "quote": "同意（删除 1 tokendrop1024、2 framesamp1024-b64-80k、3 ctxarch-wanpool1024、4 ltmpi frozen-recall、5 4task ctx s2rgbstate）",
+          "scope": "上列 5 个桶；HF_CLEANUP=PASS deleted=5 before=55 after=50，BANNED_PRESENT=8/8，留档 /scratch/hongze/logs/hf-bucket-cleanup-20261130/"
         }
       ],
       "pending_decisions": [],
       "next_steps": [
         {
-          "what": "S5/S6 合入、G0–G3、起 fs4-chain2",
-          "command": "见 1128 计划第二部分 runbook",
-          "verdict_line": "LAUNCH_CONTRACT=PASS budget=4096 frames=256"
+          "what": "稿件会话把 4×4 四档（512/1024/2048/4096）写进 B3 回复与预算扫描图",
+          "command": "读 docs/training-doc/fs4x4-3seed-1128/final.md",
+          "verdict_line": "—"
+        }
+      ]
+    },
+    "4t-mmmod-ts-50k": {
+      "plan": {
+        "file": "1202-4task-mmmod-trainseed-50k-plan.md",
+        "sha": "PENDING_THIS_COMMIT"
+      },
+      "state": "running",
+      "state_changed_at": "2026-12-02T03:45:00Z",
+      "state_reason": "开工令已到；先跑起跑前 Workflow 审查、S1/S2 写代码、G3 同步 venvs/wan",
+      "owner": {
+        "session": "https://claude.ai/code/session_01WvPQiR7GnmQVaAs4wiHXLR",
+        "host": "ip-10-242-11-177"
+      },
+      "depends_on": [],
+      "pre_handoff": [
+        {
+          "what": "G0/G1/G1′/G2/G3 闸门",
+          "evidence": "MMTS_G0/G1=PASS；DATA_LINEAGE=PASS；MMTS_EQ=PASS；WAN_PIN=PASS",
+          "where": "v1-store/logs/mmts-chain.log",
+          "status": "pending"
+        },
+        {
+          "what": "训练 ts2026、ts100 各 50k",
+          "evidence": "MMTS_TRAIN=PASS ×2；MMTS_G5=PASS ×2",
+          "where": "v1-store/logs/v2-1600ep-m8x8-modul-motion-b128-50k-ts{2026,100}.log",
+          "status": "pending"
+        },
+        {
+          "what": "6 次评估与汇总",
+          "evidence": "EVAL692=PASS ×6；MMTS_3SEED=PASS",
+          "where": "v1-store/evaluation/mmts-*",
+          "status": "pending"
+        },
+        {
+          "what": "主检出切回 3048da09",
+          "evidence": "git rev-parse HEAD",
+          "where": "/scratch/hongze/robomme_policy_learning_MotionJEPA",
+          "status": "pending"
+        }
+      ],
+      "long_tail": [
+        {
+          "what": "ckpt 50000 上传与读回",
+          "tmux": "mmts-up2026 / mmts-up100",
+          "log": "v1-store/logs/mmts-up*.log",
+          "done_line": "HF_VERIFY=PASS",
+          "status": "pending"
+        }
+      ],
+      "running_handles": [],
+      "authorizations": [
+        {
+          "kind": "go",
+          "date": "2026-12-01",
+          "quote": "seed用2026 100；同意开始；起跑前启动workflow 审查有没有问题；尽可能一口气做到底 有问题提醒用户 但尽可能不要停",
+          "scope": "1202 计划全部步骤（顺序：训 ts2026→评 s7→训 ts100→评 s7→两对），起跑前须先完成 Workflow 审查"
+        }
+      ],
+      "pending_decisions": [],
+      "next_steps": [
+        {
+          "what": "起跑前 Workflow 审查 + S1/S2 合入 + 闸门",
+          "command": "见计划第二部分",
+          "verdict_line": "MMTS_G0..G3=PASS"
         }
       ]
     }
