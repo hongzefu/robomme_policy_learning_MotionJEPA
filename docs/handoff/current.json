@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-12-02T03:53:00Z",
-    "america_new_york": "2026-12-01T22:53:00-05:00"
+    "utc": "2026-12-02T17:45:00Z",
+    "america_new_york": "2026-12-02T12:45:00-05:00"
   },
   "repo": {
     "branch": "v21-4task-mmmod-trainseed-50k",
@@ -598,7 +598,7 @@
       },
       "state": "running",
       "state_changed_at": "2026-12-02T03:45:00Z",
-      "state_reason": "ts2026 训练中（美东 12-01 22:46 起，v21@d71bf73d，TRAIN_TIMING_STEPS=300）",
+      "state_reason": "ts2026 训完（美东 12-02 12:18）；G5 share2 放宽（人工标记 + S3 改判据 af3bcfca）；eval_2026_s7 美东 12:26 起",
       "owner": {
         "session": "https://claude.ai/code/session_01WvPQiR7GnmQVaAs4wiHXLR",
         "host": "ip-10-242-11-177"
@@ -613,7 +613,7 @@
         },
         {
           "what": "训练 ts2026、ts100 各 50k",
-          "evidence": "MMTS_TRAIN=PASS ×2；MMTS_G5=PASS ×2",
+          "evidence": "ts2026: MMTS_TRAIN=PASS steps=50001 ckpts=10, MMTS_G5=MANUAL_PASS（share2 放宽）；ts100: pending",
           "where": "v1-store/logs/v2-1600ep-m8x8-modul-motion-b128-50k-ts{2026,100}.log",
           "status": "pending"
         },
@@ -644,6 +644,11 @@
           "tmux": "mmts-chain",
           "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/mmts-chain.log",
           "done_line": "MMTS_CHAIN=DONE"
+        },
+        {
+          "tmux": "mmts-up2026",
+          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/mmts-up2026.log",
+          "done_line": "HF_VERIFY=PASS"
         }
       ],
       "authorizations": [

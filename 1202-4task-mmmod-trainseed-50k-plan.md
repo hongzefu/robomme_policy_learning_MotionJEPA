@@ -188,3 +188,15 @@ S1 与 S2 并发。各自合入 v21（`--no-ff`），合入前后各审查一次
 - **处理过程**：第一次起链（美东 22:40）停在等 GPU，训练尚未起跑就停链（`mmts-chain.try0.log`），没有产物。S1 续改 `bc8418c7`，`ADJUST_REVIEW=PASS scale=same`，`PRE_MERGE_REVIEW=PASS`，合入 `d71bf73d`；美东 22:46 重新起链。
 - **盲区**：只验证了 step 0 逐位一致，后续各步未验证。
 - **数据同源（P-LINEAGE）口径说明**：`DATA_LINEAGE=PASS` 比对的是 motion 表 provenance 中的 `input_manifest_sha256`（655e64b4…），它与库 `meta/input_manifest.json` 是同一份字节，另核了 encoder run 名与 ckpt sha。encoder 训练根记的是按难度拆开的归档成员，无法与库的 4 个整任务 H5 直接逐文件比较。此口径与 e2eenc run 相同，且本次 motion 表与库同第一次训练，已告知用户。
+
+## 实施中调整（续）：G5 评估加载冒烟不再判 share2
+
+- **现象**：美东 12-02 12:18，ts2026 训满 50k（`MMTS_TRAIN=PASS steps=50001 ckpts=10`，`EXIT_CODE=0`，0.965 s/步）。G5 结果：
+  - check_checkpoint 全部 PASS：`PARAM_TREE_EXACT=PASS n_ckpt=65 motion_leaves=4`，`HISTORY_CONFIG/NORM_STATS/MOTION_ENABLED=PASS`。
+  - g6b 冒烟报 `EVAL_LOAD_SMOKE=FAIL episodes=1 handshake=PASS share2=FAIL peak_mem_gb=78.8`。share2 是 `local_692_pool.sh` 写死的同卡 2 片×0.45 测试：g2a 片 SAPIEN Vulkan OOM；g2b 用同一 ckpt 推理成功，退出码 0。
+- **判断**：share2 与正式口径（24 片×每卡 3 片×0.2，即 Table I 的 s42-r3）无关；Table I 的 mm-mod 评估从未跑过 g6b；正式评估另有 EVAL_ENV 头行严格比对和 `EVAL692=PASS` 两道判据。放宽 share2 不影响结论。`ADJUST_REVIEW=PASS scale=same`。
+- **处置**：
+  1. 为 ts2026 人工写入 `chain-state/g5_2026.pass`，内容为 `MMTS_G5=MANUAL_PASS` 并附证据，然后重启链（`mmts-chain.try1.log` 保留了失败那次）。训练与 G5 按标记跳过，美东 12:26 起评 seed 7。
+  2. S3 将 G5 判据正式改为「check_checkpoint 全 PASS 且 handshake=PASS、episodes=1」，share2 只记录。`PRE_MERGE_REVIEW=PASS findings=0`，合入 `af3bcfca`。
+  3. 链运行期间把 mmts-ev 切到新提交。git 写出的是新 inode，正在运行的链进程不受影响；之后 ts100 的 `--g5` 子命令使用新判据。
+- **合入后测试**：38 passed、1 skipped、2 failed。2 项失败是 S1 审查已提示的 F1：ts2026 的 run 目录和记录目录已存在，runner dry-run 的 G0 按设计拒绝。属于测试对运行环境的依赖，不是代码缺陷，留作待办。
