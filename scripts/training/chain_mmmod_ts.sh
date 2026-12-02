@@ -7,7 +7,7 @@
 # 内部子命令（链自己调用，也可单独用于补跑；都在 EVAL_WT 内执行）：
 #   chain_mmmod_ts.sh --g5   <EVAL_WT> <2026|100> [--dry-run]       G5：check_checkpoint + 评估加载冒烟 → MMTS_G5=PASS run=…
 #   chain_mmmod_ts.sh --eval <EVAL_WT> <2026|100> <seed> [--dry-run] 单跑一次 692 局评估 → MMTS_EVAL=PASS run=…
-#   chain_mmmod_ts.sh --env-check <日志> <参考日志>               只读：两份日志首个 EVAL_ENV 头行比对（除 seed/分片字段）
+#   chain_mmmod_ts.sh --env-check <日志> <参考日志>               只读：两份日志首个 EVAL_ENV 头行比对（除 seed）
 #
 # 步骤（严格按序；用户 12-01 指定顺序 + 起跑前审查修正：mm-mod 不做同卡配对，6 次评估全部单跑）：
 #   preflight（每次都跑）→ train_2026 → g5_2026 → up_2026 → eval_2026_s7 → fallback（兜底判断）→ train_100 → g5_100
@@ -20,11 +20,14 @@
 #                日志 v1-store/logs/mmts-up<ts>.log，完成行 HF_VERIFY=PASS（由主会话 Monitor，链不等它）
 #   eval_<ts>_s<seed>  本脚本 --eval：Table I mm-mod 口径单跑（照抄 t1s-lib.sh 的 run() 与 t1s-fix2.sh 的 s42-r3 取值
 #                EVAL_SHARDS=24 EVAL_PER_GPU=3 EVAL_MEM_FRACTION=0.2），起跑前用 DRY_RUN=1 取 EVAL_ENV 头行、
-#                结束后再取正式日志头行，两次都与 t1s-mm-mod-s42-r3.log 头行比对（seed 与分片字段除外），不一致即 FAIL；
+#                结束后再取正式日志头行，两次都与 t1s-mm-mod-s42-r3.log 头行比对（只除 seed，分片字段严格比较），不一致即 FAIL；
 #                判据 EVAL692.txt 首行 EVAL692=PASS 且 episodes=692
 #   fallback     train_100 尚未 PASS 且当前时刻晚于 MMTS_TS100_DEADLINE_UTC（缺省 2026-12-04T08:00:00Z = 美东 12-04 03:00）时，
 #                打印 MMTS_FALLBACK=SKIP_TS100 reason=deadline，跳过 train_100 / g5_100 / up_100 / eval_100_*，
-#                summary 只要求 MMTS_3SEED=PARTIAL；否则打印 MMTS_FALLBACK=CONTINUE
+#                summary 只接受 MMTS_3SEED=PARTIAL rows=2 cells=6/9 missing=ts100 三格（且不写 summary.pass）；
+#                否则打印 MMTS_FALLBACK=CONTINUE
+#   train_<ts> 起跑前只读预判：10 份 ckpt 落盘完成且日志有 MMTS_TRAIN=PASS 与末个 EXIT_CODE=0 → 写标记 SKIP，不再调 runner
+#   summary 前对 mmts-up<ts>.log 做软检查，缺 HF_VERIFY=PASS 只打印 MMTS_UP_WARN、不阻塞
 #   summary      mmts_3seed_summary.py --out <EVAL_WT>/docs/training-doc/mmts-3seed-1202 → MMTS_3SEED=PASS（或兜底 PARTIAL）
 # 状态目录 $MAIN/v1-store/jobs/mmts-1202/chain-state：每步 PASS 后写 <步骤>.pass（内含判定行），重跑时已有标记的步骤跳过；
 #   每步输出另 tee 一份到 chain-state/<步骤>.<UTC>.out。
@@ -70,9 +73,10 @@ set_store() {  # $1 = DRY
 
 check_ts() { case "$1" in 2026|100) : ;; *) echo "错误: ts 只接受 2026|100，收到 $1" >&2; exit 2 ;; esac; }
 
-# EVAL_ENV 头行归一化：去掉 seed 与分片字段（SHARDS / PER_GPU / MEM_FRACTION / LOCAL_GPU_SHARE / XLA_PYTHON_CLIENT_MEM_FRACTION）
+# EVAL_ENV 头行归一化：只去掉 seed=（头行里不含 run 名与日志路径）；分片字段 SHARDS / PER_GPU / MEM_FRACTION /
+# LOCAL_GPU_SHARE / XLA_PYTHON_CLIENT_MEM_FRACTION 严格比较——参考头行 s42-r3 本身就是 24/3/0.2（合入前审查 F1）
 env_norm() {
-  tr ' ' '\n' <<< "$1" | grep -vE '^(seed|SHARDS|PER_GPU|MEM_FRACTION|LOCAL_GPU_SHARE|XLA_PYTHON_CLIENT_MEM_FRACTION)=' \
+  tr ' ' '\n' <<< "$1" | grep -vE '^seed=' \
     | grep -v '^$' | tr '\n' ' '
 }
 first_eval_env() { grep -m1 '^EVAL_ENV ' "$1" 2>/dev/null; }
@@ -105,11 +109,13 @@ sub_eval() {
   run="$(run_of "$ts")"; ck="$MAIN/v1-store/train-runs/mme_vla_suite_b128_80k/$run/50000"
   nm="mmts-ts$ts-s$seed${MMTS_EVAL_SUFFIX:-}"
   evroot="$W/v1-store/evaluation/$nm"
+  # 配对用变量与 POLICY_CONFIG 从调用环境里清掉，防止外部残留改变口径（合入前审查 F1）
+  local UNSET=(-u EVAL_GPU_CAP -u EVAL_SLOT_DIR -u EVAL_SHARD_BASE -u POLICY_CONFIG)
   local ENVV=(PYTHONPATH="$(pp "$W")" POLICY=$POLICY EVAL_SHARDS=$EVAL_SHARDS_V EVAL_PER_GPU=$EVAL_PER_GPU_V EVAL_MEM_FRACTION=$EVAL_MEM_FRACTION_V)
-  local cmd_env="cd $(q "$W") && MMEVLA_V1_STORE=$MAIN/v1-store env ${ENVV[*]} RUN_NAME=$nm PYTHONUNBUFFERED=1 bash $ENTRY $ck $seed"
+  local cmd_env="cd $(q "$W") && MMEVLA_V1_STORE=$MAIN/v1-store env ${UNSET[*]} ${ENVV[*]} RUN_NAME=$nm PYTHONUNBUFFERED=1 bash $ENTRY $ck $seed"
   if [ "$dry" = 1 ]; then
     echo "DRY eval run=$nm ts=$ts seed=$seed ckpt=$ck（父目录名 = RUNS 键 $run）"
-    echo "DRY eval 预检: ${cmd_env/PYTHONUNBUFFERED=1/DRY_RUN=1} > $LOGS/$nm.envcheck.log；取 EVAL_ENV 头行与 $REF_LOG 头行比对（除 seed/分片字段）"
+    echo "DRY eval 预检: ${cmd_env/PYTHONUNBUFFERED=1/DRY_RUN=1} > $LOGS/$nm.envcheck.log；取 EVAL_ENV 头行与 $REF_LOG 头行比对（除 seed）"
     echo "DRY eval 正式: $cmd_env 2>&1 | tee $LOGS/$nm.log | grep --line-buffered -E <FILT> | sed -u 's|^|[$nm] |'"
     echo "DRY eval 判据: $evroot/EVAL692.txt 首行 EVAL692=PASS episodes=692；正式日志 EVAL_ENV 头行再比对一次"
     echo "MMTS_EVAL=DRY run=$nm"
@@ -117,16 +123,20 @@ sub_eval() {
   fi
   export MMEVLA_V1_STORE="$MAIN/v1-store"
   check_v1store "$W" || { echo "MMTS_EVAL=FAIL run=$nm reason=v1store_link"; return 1; }
-  if is_pass "$evroot"; then echo "MMTS_EVAL=PASS run=$nm skipped=already_pass $(eval_first_line "$evroot")"; return 0; fi
+  if is_pass "$evroot"; then   # 已通过的评估：仍对其正式日志头行再比一次（合入前审查 F4）
+    env_compare "$(first_eval_env "$LOGS/$nm.log")" "run=$nm phase=skip" \
+      || { echo "MMTS_EVAL=FAIL run=$nm reason=eval_env_mismatch phase=skip"; return 1; }
+    echo "MMTS_EVAL=PASS run=$nm skipped=already_pass $(eval_first_line "$evroot")"; return 0
+  fi
   [ -d "$ck/params" ] || { echo "MMTS_EVAL=FAIL run=$nm reason=ckpt_missing ckpt=$ck"; return 1; }
   mkdir -p "$LOGS"
   envlog="$LOGS/$nm.envcheck.log"
   echo "MMTS_EVAL_START run=$nm ts=$ts seed=$seed ckpt=$ck $(utc)"
-  ( cd "$W" && env "${ENVV[@]}" RUN_NAME="$nm" DRY_RUN=1 bash "$ENTRY" "$ck" "$seed" ) > "$envlog" 2>&1
+  ( cd "$W" && env "${UNSET[@]}" "${ENVV[@]}" RUN_NAME="$nm" DRY_RUN=1 bash "$ENTRY" "$ck" "$seed" ) > "$envlog" 2>&1
   local drc=$?
   [ "$drc" = 0 ] || { echo "MMTS_EVAL=FAIL run=$nm reason=dry_run_rc=$drc log=$envlog"; return 1; }
   env_compare "$(first_eval_env "$envlog")" "run=$nm phase=dry" || { echo "MMTS_EVAL=FAIL run=$nm reason=eval_env_mismatch phase=dry"; return 1; }
-  ( cd "$W" && env "${ENVV[@]}" RUN_NAME="$nm" PYTHONUNBUFFERED=1 bash "$ENTRY" "$ck" "$seed" 2>&1 \
+  ( cd "$W" && env "${UNSET[@]}" "${ENVV[@]}" RUN_NAME="$nm" PYTHONUNBUFFERED=1 bash "$ENTRY" "$ck" "$seed" 2>&1 \
       | tee "$LOGS/$nm.log" | grep --line-buffered -E "$FILT" | sed -u "s|^|[$nm] |" )
   env_compare "$(first_eval_env "$LOGS/$nm.log")" "run=$nm phase=run" || { echo "MMTS_EVAL=FAIL run=$nm reason=eval_env_mismatch phase=run"; return 1; }
   line="$(eval_first_line "$evroot")"
@@ -173,7 +183,7 @@ sub_g5() {
 }
 
 case "${1:-}" in
-  --env-check)   # 只读：<日志> <参考日志>，比对两者首个 EVAL_ENV 头行（除 seed 与分片字段）
+  --env-check)   # 只读：<日志> <参考日志>，比对两者首个 EVAL_ENV 头行（除 seed）
     [ $# -eq 3 ] || { echo "用法: $0 --env-check <日志> <参考日志>" >&2; exit 2; }
     REF_LOG="$3"; env_compare "$(first_eval_env "$2")" "log=$2"; exit $? ;;
   --eval)
@@ -241,20 +251,33 @@ step_begin() {
   echo "MMTS_STEP=$1 START $(utc)"
   if [ "$DRY" = 0 ]; then mkdir -p "$STATE"; OUT="$STATE/$1.$(date -u +%Y%m%dT%H%M%SZ).out"; : > "$OUT"; fi
 }
-step_end() {  # $1 名 $2 rc $3 判定行
+step_end() {  # $1 名 $2 rc $3 判定行 [$4=nomark 不写 .pass]
   if [ "$2" = 0 ]; then
     echo "MMTS_STEP=$1 PASS $(utc)"
-    [ "$DRY" = 0 ] && printf 'step=%s utc=%s out=%s\n%s\n' "$1" "$(utc)" "$OUT" "${3:-}" > "$STATE/$1.pass"
+    [ "$DRY" = 0 ] && [ "${4:-}" != nomark ] && printf 'step=%s utc=%s out=%s\n%s\n' "$1" "$(utc)" "$OUT" "${3:-}" > "$STATE/$1.pass"
     return 0
   fi
   echo "MMTS_STEP=$1 FAIL $(utc)"
   chain_fail "$1" "rc=$2${OUT:+ out=$OUT}"
 }
 
+trained_done() {  # $1 run $2 日志：只读
+  local s
+  [ -f "$2" ] && grep -qE "^MMTS_TRAIN=PASS run=$1( |$)" "$2" && [ "$(log_exit "$2")" = 0 ] || return 1
+  for s in "${FORMAL_CKPTS[@]}"; do ckpt_ready "$TR/$1" "$s" || return 1; done
+  return 0
+}
 do_train() {  # $1 ts
   local name="train_$1" run log cmd rc pass_line="" s
   skip_if_pass "$name" && return 0
   run="$(run_of "$1")"; log="$LOGS/$run.log"
+  # 只读预判（合入前审查 F2）：10 份 ckpt 落盘完成、日志含 MMTS_TRAIN=PASS run=<run> 且末个 EXIT_CODE=0 → 直接写标记并 SKIP
+  if trained_done "$run" "$log"; then
+    pass_line="$(grep -E "^MMTS_TRAIN=PASS run=$run( |$)" "$log" | tail -n 1)"
+    echo "MMTS_STEP=$name SKIP reason=already_trained run=$run $(utc)"
+    if [ "$DRY" = 0 ]; then mkdir -p "$STATE"; printf 'step=%s utc=%s out=%s\n%s\n' "$name" "$(utc)" "$log" "$pass_line" > "$STATE/$name.pass"; fi
+    return 0
+  fi
   gpu_wait "$name"; step_begin "$name"
   cmd="set -o pipefail; mkdir -p $(q "$LOGS"); echo \"MMTS_TRAIN_LOG_BEGIN \$(date -u +%FT%TZ)\" >> $(q "$log"); PYTHONUNBUFFERED=1 bash $(q "$RUNNER") --seed $1 2>&1 | tee -a $(q "$log"); rc=\${PIPESTATUS[0]}; echo \"EXIT_CODE=\$rc\" >> $(q "$log"); exit \$rc"
   if run_cmd "$cmd"; then rc=0; else rc=$?; fi
@@ -271,7 +294,7 @@ do_train() {  # $1 ts
   step_end "$name" "$rc" "$pass_line"
 }
 
-do_judged() {  # $1 名 $2 命令 $3 判定正则 $4 gpu|cpu [$5 dry 时额外打印内层命令的命令]
+do_judged() {  # $1 名 $2 命令 $3 判定正则 $4 gpu|cpu [$5 dry 时额外打印内层命令的命令] [$6=nomark]
   local name="$1" cmd="$2" re="$3" pass_line="" rc
   skip_if_pass "$name" && return 0
   [ "$4" = gpu ] && gpu_wait "$name"
@@ -284,7 +307,7 @@ do_judged() {  # $1 名 $2 命令 $3 判定正则 $4 gpu|cpu [$5 dry 时额外�
     pass_line="$(grep -E "$re" "$OUT" | tail -n 1)"
     [ -n "$pass_line" ] || { echo "  输出缺判定行 /$re/"; rc=93; }
   fi
-  step_end "$name" "$rc" "$pass_line"
+  step_end "$name" "$rc" "$pass_line" "${6:-}"
 }
 
 do_upload() {  # $1 ts：起后台 tmux，不等
@@ -362,8 +385,19 @@ for s in "${STEPS[@]:1}"; do
     eval_2026_s0)  do_eval 2026 0 ;;
     eval_2026_s42) do_eval 2026 42 ;;
     summary)
-      if [ "$SKIP100" = 1 ]; then re='^MMTS_3SEED=PARTIAL '; else re='^MMTS_3SEED=PASS rows=3 seeds=3'; fi
-      do_judged summary "cd $(q "$EVAL_WT") && uv run --no-project python scripts/evaluation/mmts_3seed_summary.py --out $(q "$SUMMARY_OUT") --eval-root $(q "$EVAL_WT/v1-store/evaluation")" "$re" cpu ;;
+      # F3：上传日志软检查（只读、不阻塞）
+      for ts in 2026 100; do
+        [ "$ts" = 100 ] && [ "$SKIP100" = 1 ] && continue
+        grep -q '^HF_VERIFY=PASS' "$LOGS/mmts-up$ts.log" 2>/dev/null \
+          || echo "MMTS_UP_WARN ts=$ts log=$LOGS/mmts-up$ts.log 尚无 HF_VERIFY=PASS（不阻塞，主会话核对）"
+      done
+      # F5：兜底时只接受 ts2026 三格齐全、缺的恰为 ts100 三格；PARTIAL 不写 summary.pass
+      sum_cmd="cd $(q "$EVAL_WT") && uv run --no-project python scripts/evaluation/mmts_3seed_summary.py --out $(q "$SUMMARY_OUT") --eval-root $(q "$EVAL_WT/v1-store/evaluation")"
+      if [ "$SKIP100" = 1 ]; then
+        do_judged summary "$sum_cmd" '^MMTS_3SEED=PARTIAL rows=2 cells=6/9 missing=ts100-s7,ts100-s0,ts100-s42$' cpu "" nomark
+      else
+        do_judged summary "$sum_cmd" '^MMTS_3SEED=PASS rows=3 seeds=3$' cpu
+      fi ;;
   esac
 done
 

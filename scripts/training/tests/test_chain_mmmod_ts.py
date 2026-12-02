@@ -9,7 +9,8 @@
   ③ 兜底：MMTS_TS100_DEADLINE_UTC 早于现在 → MMTS_FALLBACK=SKIP_TS100 reason=deadline，ts100 四类步骤 SKIP、
      summary 改要 PARTIAL；train_100 已有 PASS 标记时不触发兜底；
   ④ 状态标记：已有 <步骤>.pass 的步骤 SKIP 且不再打印命令；非 dry-run 不允许 MMTS_CHAIN_STORE；
-  ⑤ --env-check：t1s-mm-mod-s0-r2 与 s42-r3 头行（只差 seed / 分片字段）判 PASS，换 POLICY 判 FAIL；
+  ⑤ --env-check：只差 seed 判 PASS；分片字段（SHARDS/PER_GPU/MEM_FRACTION/LOCAL_GPU_SHARE/XLA 显存占比）任一不同判 FAIL；
+     真实 s0-r2（16/2 配对）对 s42-r3（24/3）判 FAIL；F2 训练已完成预判 SKIP；F3 上传软告警；F5 兜底 summary 判据收紧；
   ⑥ 上传包装：run/bucket 白名单、--dry-run、假 hf 全流程只传 50000 与根平文件、末行 HF_VERIFY=PASS、不打印 HF_TOKEN、
      不带 --private；fs4x4 原 run 在 worktree 里仍被拒（默认行为不变）；
   ⑦ check_checkpoint.RUNS 两条新登记与 robomme-vla-modul-motion-80k-v1 除 steps 外逐字段相同。
@@ -103,15 +104,18 @@ def test_chain_dry_run_order_and_eval_env(tmp_path):
         assert "EVAL_SHARDS=24 EVAL_PER_GPU=3 EVAL_MEM_FRACTION=0.2" in e
         assert f"PYTHONPATH={tmp_path}/evalwt/src:{tmp_path}/evalwt:" in e
         assert "bash scripts/evaluation/local_692_pool.sh /scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/train-runs/mme_vla_suite_b128_80k/v2-1600ep-m8x8-modul-motion-b128-50k-ts" in e
-        for bad in ("EVAL_GPU_CAP", "EVAL_SHARD_BASE", "EVAL_SLOT_DIR", "MMEVLA_MOTION_PROV_RELAX", "EPISODE_WALL_S",
-                    "EVAL_TIMEOUT", "EXPECT_CKPT_ID", "EXPECT_MOTION_STATS", "POLICY_CONFIG"):
+        assert "env -u EVAL_GPU_CAP -u EVAL_SLOT_DIR -u EVAL_SHARD_BASE -u POLICY_CONFIG " in e
+        for bad in ("EVAL_GPU_CAP=", "EVAL_SHARD_BASE=", "EVAL_SLOT_DIR=", "MMEVLA_MOTION_PROV_RELAX", "EPISODE_WALL_S",
+                    "EVAL_TIMEOUT", "EXPECT_CKPT_ID", "EXPECT_MOTION_STATS", "POLICY_CONFIG="):
             assert bad not in e, (bad, e)
     # 每个 GPU 步骤前有 gpu_wait，上传与汇总前没有
     for s in STEPS[1:]:
         has = f"DRY gpu_wait before={s}:" in out
         assert has == (s.split("_")[0] in ("train", "g5", "eval")), s
     assert "--out " + str(tmp_path / "evalwt/docs/training-doc/mmts-3seed-1202") in out
-    assert "/^MMTS_3SEED=PASS rows=3 seeds=3/" in out
+    assert "/^MMTS_3SEED=PASS rows=3 seeds=3$/" in out
+    # F3：上传日志缺 HF_VERIFY=PASS 只告警、不阻塞
+    assert "MMTS_UP_WARN ts=2026" in out and "MMTS_UP_WARN ts=100" in out
     assert snapshot(store) == before, "dry-run 不得写文件"
 
 
@@ -125,8 +129,9 @@ def test_chain_fallback_skips_ts100(tmp_path):
                             "eval_2026_s0", "eval_2026_s42", "summary"]
     for s in ("train_100", "g5_100", "up_100", "eval_100_s7", "eval_100_s0", "eval_100_s42"):
         assert f"MMTS_STEP={s} SKIP reason=fallback" in out
-    assert "--seed 100" not in out and "mmts-up100" not in out
-    assert "/^MMTS_3SEED=PARTIAL /" in out
+    assert "--seed 100" not in out and "-s mmts-up100 " not in out
+    assert "/^MMTS_3SEED=PARTIAL rows=2 cells=6/9 missing=ts100-s7,ts100-s0,ts100-s42$/" in out
+    assert "MMTS_UP_WARN ts=2026" in out and "MMTS_UP_WARN ts=100" not in out
 
 
 def test_chain_fallback_not_after_train100_pass(tmp_path):
@@ -149,8 +154,33 @@ def test_chain_markers_skip(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     for s in ("train_2026", "g5_2026", "up_2026"):
         assert f"MMTS_STEP={s} SKIP pass_marker=" in r.stdout
-    assert "--seed 2026" not in r.stdout and "mmts-up2026" not in r.stdout
+    assert "--seed 2026" not in r.stdout and "-s mmts-up2026 " not in r.stdout
     assert started(r.stdout)[:2] == ["preflight", "eval_2026_s7"]
+
+
+def test_chain_train_already_done_skips(tmp_path):
+    # F2：10 份 ckpt 落盘完成 + 日志 MMTS_TRAIN=PASS 与末个 EXIT_CODE=0 → SKIP，不调 runner；缺一份或 EXIT_CODE≠0 就照常起
+    store = store_fixture(tmp_path)
+    run_root = store / "train-runs/mme_vla_suite_b128_80k" / RUN["2026"]
+    for i in range(1, 11):
+        (run_root / str(5000 * i)).mkdir(parents=True)
+        (run_root / str(5000 * i) / "_CHECKPOINT_METADATA").write_text("{}")
+    log = store / "logs" / f"{RUN['2026']}.log"
+    log.write_text(f"MMTS_TRAIN=PASS run={RUN['2026']} seed=2026 steps=50001 ckpts=10\nEXIT_CODE=0\n")
+    before = snapshot(store)
+    env = {"MMTS_TS100_DEADLINE_UTC": "2999-01-01T00:00:00Z"}
+    r = chain_dry(tmp_path, store, env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"MMTS_STEP=train_2026 SKIP reason=already_trained run={RUN['2026']}" in r.stdout
+    assert "--seed 2026" not in r.stdout and "--seed 100" in r.stdout
+    assert snapshot(store) == before, "dry-run 不写标记"
+    log.write_text(f"MMTS_TRAIN=PASS run={RUN['2026']}\nEXIT_CODE=1\n")
+    r = chain_dry(tmp_path, store, env)
+    assert "already_trained" not in r.stdout and "--seed 2026" in r.stdout
+    log.write_text(f"MMTS_TRAIN=PASS run={RUN['2026']}\nEXIT_CODE=0\n")
+    (run_root / "50000/_CHECKPOINT_METADATA").unlink()
+    r = chain_dry(tmp_path, store, env)
+    assert "already_trained" not in r.stdout and "--seed 2026" in r.stdout
 
 
 def test_chain_rejects(tmp_path):
@@ -167,10 +197,17 @@ def test_chain_rejects(tmp_path):
 def test_env_check(tmp_path):
     ref = tmp_path / "ref.log"; ref.write_text(REF_LINE + "\n")
     same = tmp_path / "a.log"
-    same.write_text("x\n" + REF_LINE.replace("seed=42", "seed=7").replace("LOCAL_GPU_SHARE=3", "LOCAL_GPU_SHARE=4")
-                    .replace("SHARDS=24", "SHARDS=16") + "\n")
+    same.write_text("x\n" + REF_LINE.replace("seed=42", "seed=7") + "\n")
     r = run(["bash", str(CHAIN), "--env-check", str(same), str(ref)])
     assert r.returncode == 0 and "MMTS_EVAL_ENV=PASS" in r.stdout, r.stdout
+    # F1：分片字段严格比较，任一不同即 FAIL
+    for a, b in (("SHARDS=24", "SHARDS=16"), (" PER_GPU=3", " PER_GPU=2"), ("LOCAL_GPU_SHARE=3", "LOCAL_GPU_SHARE=4"),
+                 ("XLA_PYTHON_CLIENT_MEM_FRACTION=0.2", "XLA_PYTHON_CLIENT_MEM_FRACTION=0.3"),
+                 (" MEM_FRACTION=0.2", " MEM_FRACTION=0.25")):
+        assert a in REF_LINE
+        sh = tmp_path / "s.log"; sh.write_text(REF_LINE.replace("seed=42", "seed=0").replace(a, b, 1) + "\n")
+        r = run(["bash", str(CHAIN), "--env-check", str(sh), str(ref)])
+        assert r.returncode == 1 and "MMTS_EVAL_ENV=FAIL" in r.stdout, (a, r.stdout)
     bad = tmp_path / "b.log"; bad.write_text(REF_LINE.replace("EPISODE_WALL_S=2400", "EPISODE_WALL_S=1200") + "\n")
     r = run(["bash", str(CHAIN), "--env-check", str(bad), str(ref)])
     assert r.returncode == 1 and "MMTS_EVAL_ENV=FAIL" in r.stdout
@@ -180,9 +217,12 @@ def test_env_check(tmp_path):
 
 @pytest.mark.skipif(not (MAIN_LOGS / "t1s-mm-mod-s42-r3.log").is_file(), reason="主检出参考日志不在盘")
 def test_env_check_real_table1_logs():
-    r = run(["bash", str(CHAIN), "--env-check", str(MAIN_LOGS / "t1s-mm-mod-s0-r2.log"),
-             str(MAIN_LOGS / "t1s-mm-mod-s42-r3.log")])
+    # 参考日志对自己 PASS；s0-r2 是配对跑的 16 片 / 每卡 2 片，分片字段与 s42-r3 不同，严格比较下 FAIL（F1）
+    ref = str(MAIN_LOGS / "t1s-mm-mod-s42-r3.log")
+    r = run(["bash", str(CHAIN), "--env-check", ref, ref])
     assert r.returncode == 0 and "MMTS_EVAL_ENV=PASS" in r.stdout, r.stdout
+    r = run(["bash", str(CHAIN), "--env-check", str(MAIN_LOGS / "t1s-mm-mod-s0-r2.log"), ref])
+    assert r.returncode == 1 and "MMTS_EVAL_ENV=FAIL" in r.stdout, r.stdout
 
 
 # ── 上传包装 ──
