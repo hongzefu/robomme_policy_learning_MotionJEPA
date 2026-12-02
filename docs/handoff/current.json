@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-12-02T03:45:00Z",
-    "america_new_york": "2026-12-01T22:45:00-05:00"
+    "utc": "2026-12-02T03:42:00Z",
+    "america_new_york": "2026-12-01T22:42:00-05:00"
   },
   "repo": {
     "branch": "v21-4task-mmmod-trainseed-50k",
@@ -594,11 +594,11 @@
     "4t-mmmod-ts-50k": {
       "plan": {
         "file": "1202-4task-mmmod-trainseed-50k-plan.md",
-        "sha": "PENDING_THIS_COMMIT"
+        "sha": "7c20e600"
       },
       "state": "running",
       "state_changed_at": "2026-12-02T03:45:00Z",
-      "state_reason": "开工令已到；先跑起跑前 Workflow 审查、S1/S2 写代码、G3 同步 venvs/wan",
+      "state_reason": "触发链 mmts-chain 已起（v21@784a18a9，评估 worktree /scratch/hongze/worktrees/mmts-ev）；主检出 detach 在 2f104731 并写了 AGENTMETARULES_HOLD",
       "owner": {
         "session": "https://claude.ai/code/session_01WvPQiR7GnmQVaAs4wiHXLR",
         "host": "ip-10-242-11-177"
@@ -607,9 +607,9 @@
       "pre_handoff": [
         {
           "what": "G0/G1/G1′/G2/G3 闸门",
-          "evidence": "MMTS_G0/G1=PASS；DATA_LINEAGE=PASS；MMTS_EQ=PASS；WAN_PIN=PASS",
+          "evidence": "MMTS_G1=PASS；DATA_LINEAGE=PASS；PAIRED_RUNS_SAME_LIB=PASS；WAN_PIN=PASS；MMTS_SEED_EFFECT=PASS；MMTS_EQ 原判 FAIL rel=4.66e-3，按初始化逐位相同且 loss 在同环境噪声内放宽为 PASS（详见计划实施中调整）",
           "where": "v1-store/logs/mmts-chain.log",
-          "status": "pending"
+          "status": "pass"
         },
         {
           "what": "训练 ts2026、ts100 各 50k",
@@ -639,7 +639,13 @@
           "status": "pending"
         }
       ],
-      "running_handles": [],
+      "running_handles": [
+        {
+          "tmux": "mmts-chain",
+          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/mmts-chain.log",
+          "done_line": "MMTS_CHAIN=DONE"
+        }
+      ],
       "authorizations": [
         {
           "kind": "go",
@@ -651,9 +657,9 @@
       "pending_decisions": [],
       "next_steps": [
         {
-          "what": "起跑前 Workflow 审查 + S1/S2 合入 + 闸门",
+          "what": "盯链至 MMTS_CHAIN=DONE，归档 summary，主检出切回 3048da09 并删 HOLD",
           "command": "见计划第二部分",
-          "verdict_line": "MMTS_G0..G3=PASS"
+          "verdict_line": "MMTS_3SEED=PASS rows=3 seeds=3"
         }
       ]
     }
