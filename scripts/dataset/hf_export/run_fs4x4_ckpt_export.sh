@@ -25,6 +25,12 @@
 #   6. 正式运行要求脚本位于主检出（不用 worktree 里的脚本跑主数据）；
 #   7. （1128 计划）末尾 bucket total_files == 校验对象数 的核对改为有限重试：最多 10 次、间隔 30 s，
 #      每次重新 hf buckets info（远端计数有延迟），仍不等才 FAIL；上传与 sha 校验逻辑不变。
+#   8. （1202 计划 S2）另接受两个 1202 只换训练 seed 的 run（只由 run_mmts_ckpt_export.sh 调用，只传 step 50000）：
+#        v2-1600ep-m8x8-modul-motion-b128-50k-ts2026 → HongzeFu/robomme-vla-4task-modul-motion-50k-ts2026-v1
+#        v2-1600ep-m8x8-modul-motion-b128-50k-ts100  → HongzeFu/robomme-vla-4task-modul-motion-50k-ts100-v1
+#      训练期间主检出 detach 在 2f104731（没有本脚本），故这两个 run 允许从评估 worktree 运行：仅当
+#      MMTS_EXPORT_FROM_WORKTREE=1 且 RUN_NAME 是这两个之一时放开第 6 条（本脚本全部数据路径都是 $MAIN 绝对路径，
+#      不依赖脚本位置）；四个 fs4x4 run 的行为不变（仍须主检出）。
 # 测试钩子（仅单测用，正式运行不设）：FS4X4_EXPORT_FAKE_HF=<假 hf 可执行文件> 时 hf 与 bucket_stat 改调它；
 #   另可覆盖 SRC、EXPORT_ROOT、TRAIN_LOG、FS4X4_EXPORT_STEPS（空格分隔）、POLL_S、FS4X4_EXPORT_COUNT_RETRY_S（计数重试间隔）。
 # 不删任何本地 ckpt、不删桶。
@@ -39,14 +45,21 @@ case "$RUN_NAME" in
   v2-1600ep-m64x4x4-modul-b128-50k) BUCKET_ID="HongzeFu/robomme-vla-4task-modul-m64x4x4-50k-v1" ;;
   v2-1600ep-m128x4x4-modul-b128-50k) BUCKET_ID="HongzeFu/robomme-vla-4task-modul-m128x4x4-50k-v1" ;;
   v2-1600ep-m256x4x4-modul-b128-50k) BUCKET_ID="HongzeFu/robomme-vla-4task-modul-m256x4x4-50k-v1" ;;
-  *) echo "错误: RUN_NAME 只接受四个正式 run，收到 $RUN_NAME" >&2; exit 2 ;;
+  v2-1600ep-m8x8-modul-motion-b128-50k-ts2026) BUCKET_ID="HongzeFu/robomme-vla-4task-modul-motion-50k-ts2026-v1" ;;
+  v2-1600ep-m8x8-modul-motion-b128-50k-ts100) BUCKET_ID="HongzeFu/robomme-vla-4task-modul-motion-50k-ts100-v1" ;;
+  *) echo "错误: RUN_NAME 只接受四个 fs4x4 正式 run 与两个 1202 ts run，收到 $RUN_NAME" >&2; exit 2 ;;
 esac
 
 MAIN=/scratch/hongze/robomme_policy_learning_MotionJEPA
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 [ -f "$REPO/pyproject.toml" ] || { echo "错误: 仓库根解析失败 $REPO"; exit 1; }
 FAKE_HF="${FS4X4_EXPORT_FAKE_HF:-}"
-if [ "$DRY" = 0 ] && [ -z "$FAKE_HF" ] && [ "$REPO" != "$MAIN" ]; then
+WT_OK=0
+case "$RUN_NAME" in
+  v2-1600ep-m8x8-modul-motion-b128-50k-ts2026|v2-1600ep-m8x8-modul-motion-b128-50k-ts100)
+    [ "${MMTS_EXPORT_FROM_WORKTREE:-0}" = 1 ] && WT_OK=1 ;;
+esac
+if [ "$DRY" = 0 ] && [ -z "$FAKE_HF" ] && [ "$REPO" != "$MAIN" ] && [ "$WT_OK" = 0 ]; then
   echo "错误: 正式上传须从主检出 $MAIN 运行（当前脚本在 $REPO）"; exit 1
 fi
 
