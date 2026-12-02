@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-12-02T03:42:00Z",
-    "america_new_york": "2026-12-01T22:42:00-05:00"
+    "utc": "2026-12-02T03:53:00Z",
+    "america_new_york": "2026-12-01T22:53:00-05:00"
   },
   "repo": {
     "branch": "v21-4task-mmmod-trainseed-50k",
@@ -598,7 +598,7 @@
       },
       "state": "running",
       "state_changed_at": "2026-12-02T03:45:00Z",
-      "state_reason": "触发链 mmts-chain 已起（v21@784a18a9，评估 worktree /scratch/hongze/worktrees/mmts-ev）；主检出 detach 在 2f104731 并写了 AGENTMETARULES_HOLD",
+      "state_reason": "ts2026 训练中（美东 12-01 22:46 起，v21@d71bf73d，TRAIN_TIMING_STEPS=300）",
       "owner": {
         "session": "https://claude.ai/code/session_01WvPQiR7GnmQVaAs4wiHXLR",
         "host": "ip-10-242-11-177"
@@ -607,7 +607,7 @@
       "pre_handoff": [
         {
           "what": "G0/G1/G1′/G2/G3 闸门",
-          "evidence": "MMTS_G1=PASS；DATA_LINEAGE=PASS；PAIRED_RUNS_SAME_LIB=PASS；WAN_PIN=PASS；MMTS_SEED_EFFECT=PASS；MMTS_EQ 原判 FAIL rel=4.66e-3，按初始化逐位相同且 loss 在同环境噪声内放宽为 PASS（详见计划实施中调整）",
+          "evidence": "MMTS_G0/G1=PASS；DATA_LINEAGE=PASS；PREFLIGHT=PASS n=30；WAN_PIN=PASS；MMTS_SEED_EFFECT=PASS；MMTS_EQ=PASS（TRAIN_TIMING_STEPS=300 时 step 0 与原 run 逐位相同，rec-42t）",
           "where": "v1-store/logs/mmts-chain.log",
           "status": "pass"
         },

@@ -172,3 +172,19 @@ S1 与 S2 并发。各自合入 v21（`--no-ff`），合入前后各审查一次
 | 次要 | G3 写的是「需要同步 venvs/wan」 | G3 实测同步完成，`ee719fb` 换成 `2a484ad`，`WAN_PIN=PASS`（审查读到时已同步）；稳态步时取 0.967 s/步；单跑评估实测 1.9–2.8 h；总时长上限约 41 h | 次要条目按事实更正 |
 
 时间重估（T0 约为美东 12-02 01:30）：训练 13.5 h → s7 约 2 h → 训练 13.5 h → s7 约 2 h → 4 次单跑约 8 h。全部完成约在美东 **12-03 16:00–19:00**，距截稿余量约 36 h。
+
+## 实施中调整（续）：计时开关会改变数值，改为照抄 `TRAIN_TIMING_STEPS=300`
+
+- **G2 实测**：在 2f104731 上用 seed 42 跑 2 步，比对 step 0 指标。记录在 `v1-store/jobs/mmts-1202/g2/rec-*`。
+
+  | 运行 | loss | grad_norm | mem_enc_norm | param_norm |
+  |---|---|---|---|---|
+  | 原 run（v1-store/bench/v2-1600ep-m8x8-modul-motion-b128-80k） | 0x1.6bb518p-4 | 0x1.1d1abcp+0 | 0.0938076 | 1815.741577 |
+  | 不设计时（rec-42） | 相对差 9.9e-5 | 相对差 4.7e-3 | 相对差 4.8e-3 | 逐位相同 |
+  | 不设计时复跑（rec-42b） | 与 rec-42 差 4.4e-4 | 差 7.5e-4 | 差 9.7e-4 | 逐位相同 |
+  | **`TRAIN_TIMING_STEPS=300`（rec-42t）** | **逐位相同** | **逐位相同** | **逐位相同** | **逐位相同** |
+
+- **结论**：计划原写「新 run 不开 trace，不影响数值」，被证伪。计时开关（`jax.profiler` trace 加每步 TraceAnnotation）会改变 step 0 数值，机理未定位。为保证「除 seed 外完全一致」，runner 改为照抄原 runner `export TRAIN_TIMING_STEPS=300`，第 300 步导出 trace，停顿约 3 分钟，与原 run 相同。`MMTS_EQ` 不再需要放宽，按 rec-42t 判 PASS（逐位）。
+- **处理过程**：第一次起链（美东 22:40）停在等 GPU，训练尚未起跑就停链（`mmts-chain.try0.log`），没有产物。S1 续改 `bc8418c7`，`ADJUST_REVIEW=PASS scale=same`，`PRE_MERGE_REVIEW=PASS`，合入 `d71bf73d`；美东 22:46 重新起链。
+- **盲区**：只验证了 step 0 逐位一致，后续各步未验证。
+- **数据同源（P-LINEAGE）口径说明**：`DATA_LINEAGE=PASS` 比对的是 motion 表 provenance 中的 `input_manifest_sha256`（655e64b4…），它与库 `meta/input_manifest.json` 是同一份字节，另核了 encoder run 名与 ckpt sha。encoder 训练根记的是按难度拆开的归档成员，无法与库的 4 个整任务 H5 直接逐文件比较。此口径与 e2eenc run 相同，且本次 motion 表与库同第一次训练，已告知用户。
