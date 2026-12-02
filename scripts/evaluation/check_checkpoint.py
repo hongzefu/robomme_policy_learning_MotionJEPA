@@ -264,6 +264,27 @@ RUNS = {
         norm_stats_sha256='856c75ea504bd104c552027987b98a512d2d0b406738a7a8a500ada96d8ed173',
         motion_budget=160, motion_kind=WANE2E_KIND, readout=WANE2E_READOUT, policy_encoder=WANE2E_POLICY_ENCODER,
     ),
+    # 1202 计划（1202-4task-mmmod-trainseed-50k-plan.md 第二部分二节 S2 行）：MotionMEM 512+160 modulation 只换训练 seed
+    # 重训两次（--seed 2026 / --seed 100，--num-train-steps 50001，代码为原起跑提交 2f104731）。除训练 seed 外与
+    # robomme-vla-modul-motion-80k-v1 同配置同数据，故 config、budget、resolved_sha256、norm_stats_sha256、motion_budget、
+    # motion_source_run 逐字照抄该条；steps 为 5000…50000 共 10 份（50000 即 Table I 的评估位置）。
+    # 键 = 训练 exp-name（v1-store/train-runs/mme_vla_suite_b128_80k/<键>/<step>），评估直接用该目录、不经 download.sh 改名。
+    'v2-1600ep-m8x8-modul-motion-b128-50k-ts2026': dict(
+        steps=('5000', '10000', '15000', '20000', '25000', '30000', '35000', '40000', '45000', '50000'),
+        motion=True, config='mme_vla_suite_b128_80k', budget=512,
+        resolved_sha256='9650f225fe42b802262f93b71139cebbda934dc5ccfaa849fa4dadaf30d73110',
+        norm_stats_sha256='856c75ea504bd104c552027987b98a512d2d0b406738a7a8a500ada96d8ed173',
+        motion_budget=160,
+        motion_source_run='wan-full1600-filter2-b176x4-72ep-a/checkpoint_epoch_72.pt#encoder',
+    ),
+    'v2-1600ep-m8x8-modul-motion-b128-50k-ts100': dict(
+        steps=('5000', '10000', '15000', '20000', '25000', '30000', '35000', '40000', '45000', '50000'),
+        motion=True, config='mme_vla_suite_b128_80k', budget=512,
+        resolved_sha256='9650f225fe42b802262f93b71139cebbda934dc5ccfaa849fa4dadaf30d73110',
+        norm_stats_sha256='856c75ea504bd104c552027987b98a512d2d0b406738a7a8a500ada96d8ed173',
+        motion_budget=160,
+        motion_source_run='wan-full1600-filter2-b176x4-72ep-a/checkpoint_epoch_72.pt#encoder',
+    ),
 }
 
 
