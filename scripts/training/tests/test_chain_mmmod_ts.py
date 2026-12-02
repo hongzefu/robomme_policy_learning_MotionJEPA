@@ -318,3 +318,58 @@ def test_check_checkpoint_new_runs():
         want = dict(base); want.pop("steps")
         assert got == want
         assert got["motion"] is True and got["budget"] == 512 and got["motion_budget"] == 160
+
+
+# ⑧ G5 判据（1202 改）：只判 check_checkpoint 全 PASS 与 EVAL_LOAD_SMOKE 首行 handshake=PASS、episodes=1；
+#    share2（local_692_pool.sh 写死的同卡 2 片×0.45）原样记录不判。按函数体从链脚本抽出直接调用，不跑 GPU。
+CK_OK = ("PARAM_TREE_EXACT=PASS run=x n_ckpt=65 n_ref=65\n"
+         "HISTORY_CONFIG=PASS frames=8 MOTION_ENABLED=PASS\n")
+SMOKE_REAL = "EVAL_LOAD_SMOKE=FAIL episodes=1 handshake=PASS share2=FAIL peak_mem_gb=78.8"
+
+
+def g5_call(call):
+    text = CHAIN.read_text()
+    funcs = re.findall(r"^(g5_(?:ck|smoke)_judge\(\) \{.*?^\})", text, flags=re.S | re.M)
+    assert len(funcs) == 2
+    return run(["bash", "-c", "set -uo pipefail\n" + "\n".join(funcs) + "\n" + call])
+
+
+def test_g5_smoke_share2_fail_passes(tmp_path):
+    f = tmp_path / "EVAL_LOAD_SMOKE.txt"
+    f.write_text(SMOKE_REAL + "\nmore\n")
+    r = g5_call(f"g5_smoke_judge RUNX g6b-r1 {f} /x.log")
+    assert r.returncode == 0, r.stdout + r.stderr
+    line = r.stdout.strip()
+    assert re.match(r"^MMTS_G5=PASS run=RUNX( |$)", line)
+    assert "share2=FAIL(不判，正式评估为 24×3×0.2)" in line and SMOKE_REAL in line
+
+
+@pytest.mark.parametrize("smoke", [
+    "EVAL_LOAD_SMOKE=FAIL episodes=1 handshake=FAIL share2=FAIL peak_mem_gb=1",
+    "EVAL_LOAD_SMOKE=FAIL episodes=0 handshake=PASS share2=PASS",
+    None,
+])
+def test_g5_smoke_fail(tmp_path, smoke):
+    f = tmp_path / "EVAL_LOAD_SMOKE.txt"
+    if smoke is not None:
+        f.write_text(smoke + "\n")
+    r = g5_call(f"g5_smoke_judge RUNX g6b-r1 {f} /x.log")
+    assert r.returncode == 1 and r.stdout.startswith("MMTS_G5=FAIL run=RUNX "), r.stdout
+
+
+def test_g5_ck_judge(tmp_path):
+    ok = tmp_path / "ok.log"
+    ok.write_text(CK_OK)
+    assert g5_call(f"g5_ck_judge RUNX 0 {ok}").returncode == 0
+    cases = {
+        "rc": ("1", CK_OK),
+        "tree": ("0", CK_OK.replace("PARAM_TREE_EXACT=PASS", "PARAM_TREE_EXACT=FAIL")),
+        "n65": ("0", CK_OK.replace("n_ckpt=65", "n_ckpt=64")),
+        "hist": ("0", CK_OK.replace("HISTORY_CONFIG=PASS", "HISTORY_CONFIG=FAIL")),
+        "motion": ("0", CK_OK.replace("MOTION_ENABLED=PASS", "MOTION_ENABLED=FAIL")),
+    }
+    for k, (rc, body) in cases.items():
+        f = tmp_path / f"{k}.log"
+        f.write_text(body)
+        r = g5_call(f"g5_ck_judge RUNX {rc} {f}")
+        assert r.returncode == 1 and r.stdout.startswith("MMTS_G5=FAIL run=RUNX reason=check_checkpoint"), (k, r.stdout)
