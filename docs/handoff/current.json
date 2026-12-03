@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-12-03T11:00:00Z",
-    "america_new_york": "2026-12-03T06:00:00-05:00"
+    "utc": "2026-12-03T18:50:00Z",
+    "america_new_york": "2026-12-03T13:50:00-05:00"
   },
   "repo": {
     "branch": "v21-4task-mmmod-trainseed-50k",
@@ -596,9 +596,9 @@
         "file": "1202-4task-mmmod-trainseed-50k-plan.md",
         "sha": "7c20e600"
       },
-      "state": "running",
-      "state_changed_at": "2026-12-02T03:45:00Z",
-      "state_reason": "ts2026 s7=358、ts100 s7=355；剩余 4 次单跑评估（美东 12-03 05:54 起 ts2026 s0）",
+      "state": "closed",
+      "state_changed_at": "2026-12-03T18:50:00Z",
+      "state_reason": "全部完成：MMTS_CHAIN=DONE、MMTS_3SEED=PASS rows=3 seeds=3；主检出已回 3048da09；ts100 ckpt 按用户裁决只留本地",
       "owner": {
         "session": "https://claude.ai/code/session_01WvPQiR7GnmQVaAs4wiHXLR",
         "host": "ip-10-242-11-177"
@@ -619,15 +619,15 @@
         },
         {
           "what": "6 次评估与汇总",
-          "evidence": "EVAL692=PASS：ts2026-s7=358，ts100-s7=355；ts2026-s0/s42、ts100-s0/s42 pending",
+          "evidence": "EVAL692=PASS ×6：ts2026 358/357/357，ts100 355/365/352；MMTS_3SEED=PASS rows=3 seeds=3",
           "where": "v1-store/evaluation/mmts-*",
-          "status": "pending"
+          "status": "pass"
         },
         {
           "what": "主检出切回 3048da09",
-          "evidence": "git rev-parse HEAD",
+          "evidence": "HEAD=3048da09bdfb377f41137a27710d1d4ce8845759，porcelain 空，HOLD 已删",
           "where": "/scratch/hongze/robomme_policy_learning_MotionJEPA",
-          "status": "pending"
+          "status": "pass"
         }
       ],
       "long_tail": [
@@ -636,16 +636,10 @@
           "tmux": "mmts-up2026 / mmts-up100",
           "log": "v1-store/logs/mmts-up*.log",
           "done_line": "HF_VERIFY=PASS",
-          "status": "ts2026 pass（HF_VERIFY=PASS objects=26）；ts100 上传撞 HF 公开配额 403（HF_VERIFY=FAIL），用户 12-03 裁决「先不删，ts100 只留本地」，ckpt 留 v1-store/train-runs"
+          "status": "closed：ts2026 PASS；ts100 用户裁决只留本地"
         }
       ],
-      "running_handles": [
-        {
-          "tmux": "mmts-chain",
-          "log": "/scratch/hongze/robomme_policy_learning_MotionJEPA/v1-store/logs/mmts-chain.log",
-          "done_line": "MMTS_CHAIN=DONE"
-        }
-      ],
+      "running_handles": [],
       "authorizations": [
         {
           "kind": "go",
@@ -661,13 +655,7 @@
         }
       ],
       "pending_decisions": [],
-      "next_steps": [
-        {
-          "what": "盯链至 MMTS_CHAIN=DONE，归档 summary，主检出切回 3048da09 并删 HOLD",
-          "command": "见计划第二部分",
-          "verdict_line": "MMTS_3SEED=PASS rows=3 seeds=3"
-        }
-      ]
+      "next_steps": []
     }
   }
 }

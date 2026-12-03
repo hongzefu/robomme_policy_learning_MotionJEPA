@@ -1,0 +1,919 @@
+{
+  "schema": "mmts-3seed-1202",
+  "episodes": 692,
+  "groups": [
+    "BinFill/easy",
+    "BinFill/medium",
+    "BinFill/hard",
+    "RouteStick/easy",
+    "RouteStick/medium",
+    "RouteStick/hard",
+    "RouteStick/xhard",
+    "VideoRepick/easy",
+    "VideoRepick/medium",
+    "VideoRepick/xhard",
+    "VideoUnmaskSwap/easy",
+    "VideoUnmaskSwap/medium",
+    "VideoUnmaskSwap/hard",
+    "VideoUnmaskSwap/xhard"
+  ],
+  "note": "seed 7 为 GreatLakes 评估：非 BinFill 取 primary700-motion50k-gl，BinFill 取 binfilldemo-motion50k-gl；seed 7 的 BinFill demo 前缀库与本机库有 40 局差异；非布尔条目（预标 error）按失败计入分母",
+  "rows": {
+    "ts42": {
+      "train_run": "v2-1600ep-m8x8-modul-motion-b128-80k（原 run，训练 seed 42）",
+      "seeds": {
+        "seed7": {
+          "run": "primary700-motion50k-gl + binfilldemo-motion50k-gl",
+          "eval_stack": "GL",
+          "source": "docs/training-doc/primary700-motion50k-gl/records/merged/progress.json（非 BinFill） + docs/training-doc/binfilldemo-motion50k-gl/records/merged/progress.json（BinFill）",
+          "note": "seed 7 为 GreatLakes 评估：非 BinFill 取 primary700-motion50k-gl，BinFill 取 binfilldemo-motion50k-gl；seed 7 的 BinFill demo 前缀库与本机库有 40 局差异",
+          "success": 378,
+          "episodes": 692,
+          "pct": 54.62,
+          "groups": {
+            "BinFill/easy": [
+              44,
+              49
+            ],
+            "BinFill/medium": [
+              44,
+              49
+            ],
+            "BinFill/hard": [
+              23,
+              44
+            ],
+            "RouteStick/easy": [
+              50,
+              50
+            ],
+            "RouteStick/medium": [
+              47,
+              50
+            ],
+            "RouteStick/hard": [
+              41,
+              50
+            ],
+            "RouteStick/xhard": [
+              29,
+              50
+            ],
+            "VideoRepick/easy": [
+              22,
+              50
+            ],
+            "VideoRepick/medium": [
+              19,
+              50
+            ],
+            "VideoRepick/xhard": [
+              23,
+              50
+            ],
+            "VideoUnmaskSwap/easy": [
+              8,
+              50
+            ],
+            "VideoUnmaskSwap/medium": [
+              17,
+              50
+            ],
+            "VideoUnmaskSwap/hard": [
+              7,
+              50
+            ],
+            "VideoUnmaskSwap/xhard": [
+              4,
+              50
+            ]
+          }
+        },
+        "seed0": {
+          "run": "t1s-mm-mod-s0-r2",
+          "source": "docs/training-doc/t1s-mm-mod-s0/records/merged/progress.json",
+          "eval_stack": "AWS 本机",
+          "cross_check": "t1s-mm-mod-s0-r2 EVAL692 success=387 一致",
+          "success": 387,
+          "episodes": 692,
+          "pct": 55.92,
+          "groups": {
+            "BinFill/easy": [
+              47,
+              49
+            ],
+            "BinFill/medium": [
+              42,
+              49
+            ],
+            "BinFill/hard": [
+              19,
+              44
+            ],
+            "RouteStick/easy": [
+              50,
+              50
+            ],
+            "RouteStick/medium": [
+              47,
+              50
+            ],
+            "RouteStick/hard": [
+              44,
+              50
+            ],
+            "RouteStick/xhard": [
+              31,
+              50
+            ],
+            "VideoRepick/easy": [
+              27,
+              50
+            ],
+            "VideoRepick/medium": [
+              19,
+              50
+            ],
+            "VideoRepick/xhard": [
+              27,
+              50
+            ],
+            "VideoUnmaskSwap/easy": [
+              7,
+              50
+            ],
+            "VideoUnmaskSwap/medium": [
+              14,
+              50
+            ],
+            "VideoUnmaskSwap/hard": [
+              9,
+              50
+            ],
+            "VideoUnmaskSwap/xhard": [
+              4,
+              50
+            ]
+          }
+        },
+        "seed42": {
+          "run": "t1s-mm-mod-s42-r3",
+          "source": "docs/training-doc/t1s-mm-mod-s42/records/merged/progress.json",
+          "eval_stack": "AWS 本机",
+          "cross_check": "t1s-mm-mod-s42-r3 EVAL692 success=375 一致",
+          "success": 375,
+          "episodes": 692,
+          "pct": 54.19,
+          "groups": {
+            "BinFill/easy": [
+              48,
+              49
+            ],
+            "BinFill/medium": [
+              44,
+              49
+            ],
+            "BinFill/hard": [
+              16,
+              44
+            ],
+            "RouteStick/easy": [
+              50,
+              50
+            ],
+            "RouteStick/medium": [
+              48,
+              50
+            ],
+            "RouteStick/hard": [
+              42,
+              50
+            ],
+            "RouteStick/xhard": [
+              24,
+              50
+            ],
+            "VideoRepick/easy": [
+              24,
+              50
+            ],
+            "VideoRepick/medium": [
+              17,
+              50
+            ],
+            "VideoRepick/xhard": [
+              25,
+              50
+            ],
+            "VideoUnmaskSwap/easy": [
+              9,
+              50
+            ],
+            "VideoUnmaskSwap/medium": [
+              16,
+              50
+            ],
+            "VideoUnmaskSwap/hard": [
+              6,
+              50
+            ],
+            "VideoUnmaskSwap/xhard": [
+              6,
+              50
+            ]
+          }
+        }
+      },
+      "complete": true,
+      "sum_over_seeds": {
+        "seeds_counted": [
+          7,
+          0,
+          42
+        ],
+        "success": 1140,
+        "episodes": 2076,
+        "pct": 54.91,
+        "groups": {
+          "BinFill/easy": {
+            "success": 139,
+            "episodes": 147,
+            "pct": 94.56
+          },
+          "BinFill/medium": {
+            "success": 130,
+            "episodes": 147,
+            "pct": 88.44
+          },
+          "BinFill/hard": {
+            "success": 58,
+            "episodes": 132,
+            "pct": 43.94
+          },
+          "RouteStick/easy": {
+            "success": 150,
+            "episodes": 150,
+            "pct": 100.0
+          },
+          "RouteStick/medium": {
+            "success": 142,
+            "episodes": 150,
+            "pct": 94.67
+          },
+          "RouteStick/hard": {
+            "success": 127,
+            "episodes": 150,
+            "pct": 84.67
+          },
+          "RouteStick/xhard": {
+            "success": 84,
+            "episodes": 150,
+            "pct": 56.0
+          },
+          "VideoRepick/easy": {
+            "success": 73,
+            "episodes": 150,
+            "pct": 48.67
+          },
+          "VideoRepick/medium": {
+            "success": 55,
+            "episodes": 150,
+            "pct": 36.67
+          },
+          "VideoRepick/xhard": {
+            "success": 75,
+            "episodes": 150,
+            "pct": 50.0
+          },
+          "VideoUnmaskSwap/easy": {
+            "success": 24,
+            "episodes": 150,
+            "pct": 16.0
+          },
+          "VideoUnmaskSwap/medium": {
+            "success": 47,
+            "episodes": 150,
+            "pct": 31.33
+          },
+          "VideoUnmaskSwap/hard": {
+            "success": 22,
+            "episodes": 150,
+            "pct": 14.67
+          },
+          "VideoUnmaskSwap/xhard": {
+            "success": 14,
+            "episodes": 150,
+            "pct": 9.33
+          }
+        }
+      },
+      "mean_pct_3seed": 54.91
+    },
+    "ts2026": {
+      "train_run": "v2-1600ep-m8x8-modul-motion-b128-50k-ts2026",
+      "seeds": {
+        "seed7": {
+          "run": "mmts-ts2026-s7",
+          "source": "/scratch/hongze/worktrees/mmts-ev/v1-store/evaluation/mmts-ts2026-s7",
+          "eval692": "EVAL692=PASS episodes=692 success=358 rate=0.5173 preseeded_errors=9 new_errors=0 retried=0 expect_motion_stats=1",
+          "success": 358,
+          "episodes": 692,
+          "pct": 51.73,
+          "groups": {
+            "BinFill/easy": [
+              46,
+              49
+            ],
+            "BinFill/medium": [
+              40,
+              49
+            ],
+            "BinFill/hard": [
+              26,
+              44
+            ],
+            "RouteStick/easy": [
+              50,
+              50
+            ],
+            "RouteStick/medium": [
+              43,
+              50
+            ],
+            "RouteStick/hard": [
+              32,
+              50
+            ],
+            "RouteStick/xhard": [
+              13,
+              50
+            ],
+            "VideoRepick/easy": [
+              26,
+              50
+            ],
+            "VideoRepick/medium": [
+              25,
+              50
+            ],
+            "VideoRepick/xhard": [
+              18,
+              50
+            ],
+            "VideoUnmaskSwap/easy": [
+              9,
+              50
+            ],
+            "VideoUnmaskSwap/medium": [
+              17,
+              50
+            ],
+            "VideoUnmaskSwap/hard": [
+              6,
+              50
+            ],
+            "VideoUnmaskSwap/xhard": [
+              7,
+              50
+            ]
+          },
+          "eval_stack": "AWS 本机",
+          "ignored": []
+        },
+        "seed0": {
+          "run": "mmts-ts2026-s0",
+          "source": "/scratch/hongze/worktrees/mmts-ev/v1-store/evaluation/mmts-ts2026-s0",
+          "eval692": "EVAL692=PASS episodes=692 success=357 rate=0.5159 preseeded_errors=9 new_errors=0 retried=0 expect_motion_stats=1",
+          "success": 357,
+          "episodes": 692,
+          "pct": 51.59,
+          "groups": {
+            "BinFill/easy": [
+              46,
+              49
+            ],
+            "BinFill/medium": [
+              42,
+              49
+            ],
+            "BinFill/hard": [
+              23,
+              44
+            ],
+            "RouteStick/easy": [
+              50,
+              50
+            ],
+            "RouteStick/medium": [
+              43,
+              50
+            ],
+            "RouteStick/hard": [
+              30,
+              50
+            ],
+            "RouteStick/xhard": [
+              20,
+              50
+            ],
+            "VideoRepick/easy": [
+              26,
+              50
+            ],
+            "VideoRepick/medium": [
+              26,
+              50
+            ],
+            "VideoRepick/xhard": [
+              18,
+              50
+            ],
+            "VideoUnmaskSwap/easy": [
+              11,
+              50
+            ],
+            "VideoUnmaskSwap/medium": [
+              14,
+              50
+            ],
+            "VideoUnmaskSwap/hard": [
+              4,
+              50
+            ],
+            "VideoUnmaskSwap/xhard": [
+              4,
+              50
+            ]
+          },
+          "eval_stack": "AWS 本机",
+          "ignored": []
+        },
+        "seed42": {
+          "run": "mmts-ts2026-s42",
+          "source": "/scratch/hongze/worktrees/mmts-ev/v1-store/evaluation/mmts-ts2026-s42",
+          "eval692": "EVAL692=PASS episodes=692 success=357 rate=0.5159 preseeded_errors=9 new_errors=0 retried=0 expect_motion_stats=1",
+          "success": 357,
+          "episodes": 692,
+          "pct": 51.59,
+          "groups": {
+            "BinFill/easy": [
+              47,
+              49
+            ],
+            "BinFill/medium": [
+              45,
+              49
+            ],
+            "BinFill/hard": [
+              26,
+              44
+            ],
+            "RouteStick/easy": [
+              50,
+              50
+            ],
+            "RouteStick/medium": [
+              43,
+              50
+            ],
+            "RouteStick/hard": [
+              31,
+              50
+            ],
+            "RouteStick/xhard": [
+              17,
+              50
+            ],
+            "VideoRepick/easy": [
+              26,
+              50
+            ],
+            "VideoRepick/medium": [
+              20,
+              50
+            ],
+            "VideoRepick/xhard": [
+              17,
+              50
+            ],
+            "VideoUnmaskSwap/easy": [
+              10,
+              50
+            ],
+            "VideoUnmaskSwap/medium": [
+              16,
+              50
+            ],
+            "VideoUnmaskSwap/hard": [
+              5,
+              50
+            ],
+            "VideoUnmaskSwap/xhard": [
+              4,
+              50
+            ]
+          },
+          "eval_stack": "AWS 本机",
+          "ignored": []
+        }
+      },
+      "complete": true,
+      "sum_over_seeds": {
+        "seeds_counted": [
+          7,
+          0,
+          42
+        ],
+        "success": 1072,
+        "episodes": 2076,
+        "pct": 51.64,
+        "groups": {
+          "BinFill/easy": {
+            "success": 139,
+            "episodes": 147,
+            "pct": 94.56
+          },
+          "BinFill/medium": {
+            "success": 127,
+            "episodes": 147,
+            "pct": 86.39
+          },
+          "BinFill/hard": {
+            "success": 75,
+            "episodes": 132,
+            "pct": 56.82
+          },
+          "RouteStick/easy": {
+            "success": 150,
+            "episodes": 150,
+            "pct": 100.0
+          },
+          "RouteStick/medium": {
+            "success": 129,
+            "episodes": 150,
+            "pct": 86.0
+          },
+          "RouteStick/hard": {
+            "success": 93,
+            "episodes": 150,
+            "pct": 62.0
+          },
+          "RouteStick/xhard": {
+            "success": 50,
+            "episodes": 150,
+            "pct": 33.33
+          },
+          "VideoRepick/easy": {
+            "success": 78,
+            "episodes": 150,
+            "pct": 52.0
+          },
+          "VideoRepick/medium": {
+            "success": 71,
+            "episodes": 150,
+            "pct": 47.33
+          },
+          "VideoRepick/xhard": {
+            "success": 53,
+            "episodes": 150,
+            "pct": 35.33
+          },
+          "VideoUnmaskSwap/easy": {
+            "success": 30,
+            "episodes": 150,
+            "pct": 20.0
+          },
+          "VideoUnmaskSwap/medium": {
+            "success": 47,
+            "episodes": 150,
+            "pct": 31.33
+          },
+          "VideoUnmaskSwap/hard": {
+            "success": 15,
+            "episodes": 150,
+            "pct": 10.0
+          },
+          "VideoUnmaskSwap/xhard": {
+            "success": 15,
+            "episodes": 150,
+            "pct": 10.0
+          }
+        }
+      },
+      "mean_pct_3seed": 51.64
+    },
+    "ts100": {
+      "train_run": "v2-1600ep-m8x8-modul-motion-b128-50k-ts100",
+      "seeds": {
+        "seed7": {
+          "run": "mmts-ts100-s7",
+          "source": "/scratch/hongze/worktrees/mmts-ev/v1-store/evaluation/mmts-ts100-s7",
+          "eval692": "EVAL692=PASS episodes=692 success=355 rate=0.5130 preseeded_errors=9 new_errors=0 retried=0 expect_motion_stats=1",
+          "success": 355,
+          "episodes": 692,
+          "pct": 51.3,
+          "groups": {
+            "BinFill/easy": [
+              43,
+              49
+            ],
+            "BinFill/medium": [
+              37,
+              49
+            ],
+            "BinFill/hard": [
+              21,
+              44
+            ],
+            "RouteStick/easy": [
+              50,
+              50
+            ],
+            "RouteStick/medium": [
+              47,
+              50
+            ],
+            "RouteStick/hard": [
+              36,
+              50
+            ],
+            "RouteStick/xhard": [
+              18,
+              50
+            ],
+            "VideoRepick/easy": [
+              20,
+              50
+            ],
+            "VideoRepick/medium": [
+              19,
+              50
+            ],
+            "VideoRepick/xhard": [
+              26,
+              50
+            ],
+            "VideoUnmaskSwap/easy": [
+              12,
+              50
+            ],
+            "VideoUnmaskSwap/medium": [
+              17,
+              50
+            ],
+            "VideoUnmaskSwap/hard": [
+              4,
+              50
+            ],
+            "VideoUnmaskSwap/xhard": [
+              5,
+              50
+            ]
+          },
+          "eval_stack": "AWS 本机",
+          "ignored": []
+        },
+        "seed0": {
+          "run": "mmts-ts100-s0",
+          "source": "/scratch/hongze/worktrees/mmts-ev/v1-store/evaluation/mmts-ts100-s0",
+          "eval692": "EVAL692=PASS episodes=692 success=365 rate=0.5275 preseeded_errors=9 new_errors=0 retried=0 expect_motion_stats=1",
+          "success": 365,
+          "episodes": 692,
+          "pct": 52.75,
+          "groups": {
+            "BinFill/easy": [
+              44,
+              49
+            ],
+            "BinFill/medium": [
+              40,
+              49
+            ],
+            "BinFill/hard": [
+              21,
+              44
+            ],
+            "RouteStick/easy": [
+              50,
+              50
+            ],
+            "RouteStick/medium": [
+              46,
+              50
+            ],
+            "RouteStick/hard": [
+              39,
+              50
+            ],
+            "RouteStick/xhard": [
+              22,
+              50
+            ],
+            "VideoRepick/easy": [
+              23,
+              50
+            ],
+            "VideoRepick/medium": [
+              16,
+              50
+            ],
+            "VideoRepick/xhard": [
+              25,
+              50
+            ],
+            "VideoUnmaskSwap/easy": [
+              12,
+              50
+            ],
+            "VideoUnmaskSwap/medium": [
+              18,
+              50
+            ],
+            "VideoUnmaskSwap/hard": [
+              7,
+              50
+            ],
+            "VideoUnmaskSwap/xhard": [
+              2,
+              50
+            ]
+          },
+          "eval_stack": "AWS 本机",
+          "ignored": []
+        },
+        "seed42": {
+          "run": "mmts-ts100-s42",
+          "source": "/scratch/hongze/worktrees/mmts-ev/v1-store/evaluation/mmts-ts100-s42",
+          "eval692": "EVAL692=PASS episodes=692 success=352 rate=0.5087 preseeded_errors=9 new_errors=0 retried=0 expect_motion_stats=1",
+          "success": 352,
+          "episodes": 692,
+          "pct": 50.87,
+          "groups": {
+            "BinFill/easy": [
+              45,
+              49
+            ],
+            "BinFill/medium": [
+              41,
+              49
+            ],
+            "BinFill/hard": [
+              24,
+              44
+            ],
+            "RouteStick/easy": [
+              50,
+              50
+            ],
+            "RouteStick/medium": [
+              45,
+              50
+            ],
+            "RouteStick/hard": [
+              36,
+              50
+            ],
+            "RouteStick/xhard": [
+              14,
+              50
+            ],
+            "VideoRepick/easy": [
+              23,
+              50
+            ],
+            "VideoRepick/medium": [
+              19,
+              50
+            ],
+            "VideoRepick/xhard": [
+              23,
+              50
+            ],
+            "VideoUnmaskSwap/easy": [
+              11,
+              50
+            ],
+            "VideoUnmaskSwap/medium": [
+              17,
+              50
+            ],
+            "VideoUnmaskSwap/hard": [
+              2,
+              50
+            ],
+            "VideoUnmaskSwap/xhard": [
+              2,
+              50
+            ]
+          },
+          "eval_stack": "AWS 本机",
+          "ignored": []
+        }
+      },
+      "complete": true,
+      "sum_over_seeds": {
+        "seeds_counted": [
+          7,
+          0,
+          42
+        ],
+        "success": 1072,
+        "episodes": 2076,
+        "pct": 51.64,
+        "groups": {
+          "BinFill/easy": {
+            "success": 132,
+            "episodes": 147,
+            "pct": 89.8
+          },
+          "BinFill/medium": {
+            "success": 118,
+            "episodes": 147,
+            "pct": 80.27
+          },
+          "BinFill/hard": {
+            "success": 66,
+            "episodes": 132,
+            "pct": 50.0
+          },
+          "RouteStick/easy": {
+            "success": 150,
+            "episodes": 150,
+            "pct": 100.0
+          },
+          "RouteStick/medium": {
+            "success": 138,
+            "episodes": 150,
+            "pct": 92.0
+          },
+          "RouteStick/hard": {
+            "success": 111,
+            "episodes": 150,
+            "pct": 74.0
+          },
+          "RouteStick/xhard": {
+            "success": 54,
+            "episodes": 150,
+            "pct": 36.0
+          },
+          "VideoRepick/easy": {
+            "success": 66,
+            "episodes": 150,
+            "pct": 44.0
+          },
+          "VideoRepick/medium": {
+            "success": 54,
+            "episodes": 150,
+            "pct": 36.0
+          },
+          "VideoRepick/xhard": {
+            "success": 74,
+            "episodes": 150,
+            "pct": 49.33
+          },
+          "VideoUnmaskSwap/easy": {
+            "success": 35,
+            "episodes": 150,
+            "pct": 23.33
+          },
+          "VideoUnmaskSwap/medium": {
+            "success": 52,
+            "episodes": 150,
+            "pct": 34.67
+          },
+          "VideoUnmaskSwap/hard": {
+            "success": 13,
+            "episodes": 150,
+            "pct": 8.67
+          },
+          "VideoUnmaskSwap/xhard": {
+            "success": 9,
+            "episodes": 150,
+            "pct": 6.0
+          }
+        }
+      },
+      "mean_pct_3seed": 51.64
+    }
+  },
+  "overall": {
+    "training_means_pct": {
+      "ts42": 54.91,
+      "ts2026": 51.64,
+      "ts100": 51.64
+    },
+    "training_means_overall": {
+      "n": 3,
+      "mean_pct": 52.73,
+      "min_pct": 51.64,
+      "max_pct": 54.91
+    },
+    "cells_9": {
+      "n": 9,
+      "mean_pct": 52.73,
+      "min_pct": 50.87,
+      "max_pct": 55.92
+    }
+  },
+  "verdict": "MMTS_3SEED=PASS rows=3 seeds=3"
+}

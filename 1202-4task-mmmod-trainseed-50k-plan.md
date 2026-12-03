@@ -200,3 +200,10 @@ S1 与 S2 并发。各自合入 v21（`--no-ff`），合入前后各审查一次
   2. S3 将 G5 判据正式改为「check_checkpoint 全 PASS 且 handshake=PASS、episodes=1」，share2 只记录。`PRE_MERGE_REVIEW=PASS findings=0`，合入 `af3bcfca`。
   3. 链运行期间把 mmts-ev 切到新提交。git 写出的是新 inode，正在运行的链进程不受影响；之后 ts100 的 `--g5` 子命令使用新判据。
 - **合入后测试**：38 passed、1 skipped、2 failed。2 项失败是 S1 审查已提示的 F1：ts2026 的 run 目录和记录目录已存在，runner dry-run 的 G0 按设计拒绝。属于测试对运行环境的依赖，不是代码缺陷，留作待办。
+
+# 实施结果
+
+- 美东 12-03 13:40 全部完成：`MMTS_CHAIN=DONE`、`MMTS_3SEED=PASS rows=3 seeds=3`。汇总见 `docs/training-doc/mmts-3seed-1202/final.md`。
+- 三个训练 seed（原 42 / 2026 / 100）各自的三评估 seed 均值为 54.91 / 51.64 / 51.64，总体均值 52.73，最小 51.64，最大 54.91。逐格：ts2026 = 358/357/357，ts100 = 355/365/352。
+- 主检出已切回 `3048da09`（带子模块），HOLD 标记与临时 exclude 已删除，`git status` 为空。
+- 未完成项：ts100 的 ckpt 因 HF 公开配额未上传，按用户裁决只留本地；S1 runner 的 2 项 dry-run 单测在 run 目录存在后按设计失败（F1，环境依赖）。
