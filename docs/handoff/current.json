@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-12-02T19:25:00Z",
-    "america_new_york": "2026-12-02T14:25:00-05:00"
+    "utc": "2026-12-03T11:00:00Z",
+    "america_new_york": "2026-12-03T06:00:00-05:00"
   },
   "repo": {
     "branch": "v21-4task-mmmod-trainseed-50k",
@@ -598,7 +598,7 @@
       },
       "state": "running",
       "state_changed_at": "2026-12-02T03:45:00Z",
-      "state_reason": "ts2026 s7=358/692(51.73%)；ts100 训练中（美东 12-02 14:21 起）",
+      "state_reason": "ts2026 s7=358、ts100 s7=355；剩余 4 次单跑评估（美东 12-03 05:54 起 ts2026 s0）",
       "owner": {
         "session": "https://claude.ai/code/session_01WvPQiR7GnmQVaAs4wiHXLR",
         "host": "ip-10-242-11-177"
@@ -613,13 +613,13 @@
         },
         {
           "what": "训练 ts2026、ts100 各 50k",
-          "evidence": "ts2026: MMTS_TRAIN=PASS steps=50001 ckpts=10, MMTS_G5=MANUAL_PASS（share2 放宽）；ts100: pending",
+          "evidence": "ts2026/ts100 均 MMTS_TRAIN=PASS steps=50001 ckpts=10；G5 ts2026=MANUAL_PASS、ts100=PASS（新判据）",
           "where": "v1-store/logs/v2-1600ep-m8x8-modul-motion-b128-50k-ts{2026,100}.log",
-          "status": "pending"
+          "status": "pass"
         },
         {
           "what": "6 次评估与汇总",
-          "evidence": "mmts-ts2026-s7 EVAL692=PASS success=358；其余 5 次 pending",
+          "evidence": "EVAL692=PASS：ts2026-s7=358，ts100-s7=355；ts2026-s0/s42、ts100-s0/s42 pending",
           "where": "v1-store/evaluation/mmts-*",
           "status": "pending"
         },
@@ -636,7 +636,7 @@
           "tmux": "mmts-up2026 / mmts-up100",
           "log": "v1-store/logs/mmts-up*.log",
           "done_line": "HF_VERIFY=PASS",
-          "status": "ts2026 pass（HF_VERIFY=PASS objects=26 bytes=11884910473）；ts100 pending"
+          "status": "ts2026 pass（HF_VERIFY=PASS objects=26）；ts100 上传撞 HF 公开配额 403（HF_VERIFY=FAIL），用户 12-03 裁决「先不删，ts100 只留本地」，ckpt 留 v1-store/train-runs"
         }
       ],
       "running_handles": [
@@ -652,6 +652,12 @@
           "date": "2026-12-01",
           "quote": "seed用2026 100；同意开始；起跑前启动workflow 审查有没有问题；尽可能一口气做到底 有问题提醒用户 但尽可能不要停",
           "scope": "1202 计划全部步骤（顺序：训 ts2026→评 s7→训 ts100→评 s7→两对），起跑前须先完成 Workflow 审查"
+        },
+        {
+          "kind": "decision",
+          "date": "2026-12-03",
+          "quote": "先不删，ts100 只留本地",
+          "scope": "ts100 ckpt 上传撞 HF 公开配额时不删任何桶"
         }
       ],
       "pending_decisions": [],
