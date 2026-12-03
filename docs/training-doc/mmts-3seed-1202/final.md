@@ -30,6 +30,6 @@
 | 步速 | 约 0.965 s/步（原 run 0.967） | 约 0.965 s/步 |
 | 闸门 | G0/G1/`DATA_LINEAGE`/`PREFLIGHT n=30` 全 PASS；G5 `MANUAL_PASS`（share2 放宽，见计划） | 同左；G5 `PASS`（新判据） |
 | ckpt | `v1-store/train-runs/mme_vla_suite_b128_80k/<run>/{5000…50000}`，本地全留 | 同左 |
-| 上传 | 公开桶 `HongzeFu/robomme-vla-4task-modul-motion-50k-ts2026-v1`（step 50000），`HF_VERIFY=PASS objects=26 bytes=11884910473 mismatches=0` | 撞上 HF 公开存储配额 403，`HF_VERIFY=FAIL`；用户 12-03 裁决「先不删，ts100 只留本地」 |
+| 上传 | 公开桶 `HongzeFu/robomme-vla-4task-modul-motion-50k-ts2026-v1`（step 50000），`HF_VERIFY=PASS objects=26 bytes=11884910473 mismatches=0` | 首次撞 HF 公开存储配额 403；12-03 用户同意删除两个桶的 step 5000（`orig100-ctx32x4x4-wan-timepool8x8-60k-v1/5000/` 与 `gl-orig100-ctx-s2split-nostate-b64-80k-v1/5000/`，共 23.17 GB，清单留档 `/scratch/hongze/logs/hf-bucket-cleanup-20261203/`）后续传：公开桶 `HongzeFu/robomme-vla-4task-modul-motion-50k-ts100-v1`（step 50000），`HF_VERIFY=PASS objects=26 bytes=11884977122 mismatches=0` |
 
 评估逐次：ts2026-s7 美东 12-02 12:26→14:21；ts100-s7 12-03 04:00→05:54；ts2026-s0 05:54→07:50；ts2026-s42 07:50→09:47；ts100-s0 09:47→11:43；ts100-s42 11:43→13:40。触发链 `MMTS_CHAIN=DONE 2026-12-03T18:40:25Z`。
