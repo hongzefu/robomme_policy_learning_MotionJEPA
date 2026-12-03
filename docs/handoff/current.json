@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-12-03T21:40:00Z",
-    "america_new_york": "2026-12-03T16:40:00-05:00"
+    "utc": "2026-12-03T23:50:00Z",
+    "america_new_york": "2026-12-03T18:50:00-05:00"
   },
   "repo": {
     "branch": "v21-4task-mmmod-trainseed-50k",
@@ -598,7 +598,7 @@
       },
       "state": "closed",
       "state_changed_at": "2026-12-03T18:50:00Z",
-      "state_reason": "全部完成；两次补训 step 50000 均已上传公开桶并读回校验 PASS；主检出已回 3048da09",
+      "state_reason": "全部完成；原 run seed 7 本机重评 379/692（mmts-ts42-s7-r2），全本机口径三训练均值 54.96/51.64/51.64",
       "owner": {
         "session": "https://claude.ai/code/session_01WvPQiR7GnmQVaAs4wiHXLR",
         "host": "ip-10-242-11-177"
@@ -658,6 +658,12 @@
           "date": "2026-12-03",
           "quote": "给出方案 清理所有现在保存的ckpt的第一个 就是5000步的 清理最不常用的 直到可以放下ts100；同意开始",
           "scope": "按最不常用顺序删 ckpt 桶的 5000/，实删 2 份后 ts100 已放下"
+        },
+        {
+          "kind": "go",
+          "date": "2026-12-03",
+          "quote": "这个原来的run在本机也重新跑一下",
+          "scope": "原 Table I run ckpt 50000 本机补评 seed 7（口径同补训评估）"
         }
       ],
       "pending_decisions": [],
