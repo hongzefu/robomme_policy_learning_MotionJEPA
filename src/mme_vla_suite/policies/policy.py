@@ -13,6 +13,7 @@ from openpi.shared import nnx_utils
 
 from mme_vla_suite.models.integration.history_observation import HistAugObservation
 from mme_vla_suite.models.integration.history_pi0 import HistoryPi0, _motion_enabled
+from mme_vla_suite.models.representation.percep_mem import is_e2e
 from mme_vla_suite.policies.framesamp_memory import FrameSampMemory
 from mme_vla_suite.shared.sampling import memory_order, pad_times   # 与训练侧 FrameSampDataset 同一份排序函数（R20）
 
@@ -61,6 +62,8 @@ class MME_VLA_Policy:
                                                      "window_direction", "grid_origin")}
             self._motion_cfg.update(demo_min_real_frames=mcfg.get("demo_min_real_frames", 33),
                                     demo_tail_pad=mcfg.get("demo_tail_pad", "none"))
+            if is_e2e(mcfg):
+                self._motion_cfg.update({k: mcfg[k] for k in ("encoder_kind", "latents_per_window", "raw_dim")})
         
         self.reset()
         

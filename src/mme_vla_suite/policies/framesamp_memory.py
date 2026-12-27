@@ -23,6 +23,12 @@ import mem_buffer（建库域留有冻结副本 `dataset_builder/mem_buffer.py`�
   存 `_history_feats_motion[f]`（键 = 全域起点帧号）；编完一窗后删除 `< next_grid_start` 的原始帧；
 - `_prepare_motion(step_idx)`：按训练侧同一公式取全部合法起点（>budget 立即报错、不裁剪），右填充 + mask，
   `motion_pos = pos_emb[f, 0, :pos_dim]`（与训练侧 `store.pos_rows` 同表同切片），并返回每行全域时刻（padding 记哨兵）供交错排序。
+
+── E2E-Enc（`motion_cfg["encoder_kind"] == "wan_e2e"`，移植自旁支 11d84600）──────────────────
+- `motion_enc_fn` 返回 (latents_per_window=9, raw_dim=16384) **bf16**（MotionEncoderClient 已调 raw9_f32_to_bf16），
+  本类原样存、原样拷，不做任何 dtype 转换；
+- 装配：`motion_emb` 为 (budget·9, 16384) bf16，第 i 槽占第 9i..9i+8 行，不可见槽置 0；pos / mask / times 仍按
+  budget 个槽，与 768 路径同式。与训练侧读取器同一口径（(1440,16384) bf16 + 160 槽 pos / mask / memory_order）。
 """
 
 import math
@@ -31,12 +37,16 @@ from typing import Callable
 import einops
 import jax
 import jax.numpy as jnp
+import ml_dtypes
 import numpy as np
 
 from openpi.shared import image_tools
 from mme_vla_suite.shared.data_utils import pool_tokens_to_size, right_padding_token_emb
 from mme_vla_suite.shared.posemb_3d import PosEmb3D
 from mme_vla_suite.shared.sampling import even_sampling_indices, pad_times
+
+E2E_ENCODER_KIND = "wan_e2e"          # 与 percep_mem.E2E_ENCODER_KIND 同值
+_BF16 = np.dtype(ml_dtypes.bfloat16)
 
 
 class FrameSampMemory:
@@ -87,6 +97,12 @@ class FrameSampMemory:
             self.motion_frame_size = int(motion_cfg["frame_size"])
             self.motion_pos_dim = int(motion_cfg["pos_dim"])
             self.motion_dim = int(motion_cfg["dim"])
+            # 每窗编码结果的形状与 dtype：旧路径 (768,) f32；E2E 为 (latents_per_window, raw_dim) bf16
+            self.motion_e2e = motion_cfg.get("encoder_kind", None) == E2E_ENCODER_KIND
+            if self.motion_e2e:
+                self._window_shape = (int(motion_cfg["latents_per_window"]), int(motion_cfg["raw_dim"]))
+            else:
+                self._window_shape = (self.motion_dim,)
             has_min = "demo_min_real_frames" in motion_cfg
             has_pad = "demo_tail_pad" in motion_cfg
             if has_min != has_pad:
@@ -202,11 +218,12 @@ class FrameSampMemory:
             raise RuntimeError(f"起点 {f} 的 33 帧不齐（缺 {missing[:4]}…），原始帧缓冲被过早清理？")
         window = np.ascontiguousarray(np.stack(frames))
         t0 = time.perf_counter()
-        tok = np.asarray(self.motion_enc(window, f) if _accepts_start(self.motion_enc) else self.motion_enc(window), dtype=np.float32)
+        out = self.motion_enc(window, f) if _accepts_start(self.motion_enc) else self.motion_enc(window)
+        tok = np.asarray(out) if self.motion_e2e else np.asarray(out, dtype=np.float32)     # E2E：绝不升 f32
         self.motion_encode_s += time.perf_counter() - t0
         self.motion_encode_calls += 1
-        if tok.shape != (self.motion_dim,):
-            raise RuntimeError(f"motion_enc_fn 返回形制 {tok.shape} != ({self.motion_dim},)")
+        if tok.shape != self._window_shape or (self.motion_e2e and tok.dtype != _BF16):
+            raise RuntimeError(f"motion_enc_fn 返回形制 {tok.shape} {tok.dtype} != {self._window_shape}（E2E 须为 bfloat16）")
         if f in self._history_feats_motion:
             raise RuntimeError(f"起点 {f} 已编过")
         self._history_feats_motion[f] = tok
@@ -249,7 +266,7 @@ class FrameSampMemory:
 
     def _prepare_motion(self, step_idx: int):
         """运动路装配：全部合法起点（>budget 报错、不裁剪）→ 右填充 + mask；motion_pos = pos_emb[f, 0, :pos_dim]。
-        返回 (motion_emb (B,768) f32, motion_pos (B,pos_dim) f32, motion_mask (B,) bool, times (B,) int64)。"""
+        返回 (motion_emb (B,768) f32（E2E 为 (B·9,16384) bf16）, motion_pos (B,pos_dim) f32, motion_mask (B,) bool, times (B,) int64)。"""
         if self.exec_start_idx is None:
             raise RuntimeError("尚未 add_buffer（exec_start_idx 未知）")
         frames = self.visible_motion_frames(step_idx)
@@ -257,12 +274,13 @@ class FrameSampMemory:
         B = self.motion_budget
         if k > B:
             raise RuntimeError(f"step {step_idx} 合法 motion 起点数 {k} > motion.budget {B}（零截断契约，禁止裁剪）")
-        emb = np.zeros((B, self.motion_dim), np.float32)
+        rows = self._window_shape[0] if self.motion_e2e else 1           # 每槽在 motion_emb 里占的行数
+        emb = np.zeros((B * rows, self._window_shape[-1]), _BF16 if self.motion_e2e else np.float32)
         pos = np.zeros((B, self.motion_pos_dim), np.float32)
         for i, f in enumerate(frames):
             if f not in self._history_feats_motion:
                 raise RuntimeError(f"起点 {f} 应已编码但缓冲中没有（增量编码落后）")
-            emb[i] = self._history_feats_motion[f]
+            emb[i * rows:(i + 1) * rows] = self._history_feats_motion[f]
             pos[i] = self.pos_emb[f, 0, : self.motion_pos_dim]
         mask = np.zeros(B, np.bool_)
         mask[:k] = True
