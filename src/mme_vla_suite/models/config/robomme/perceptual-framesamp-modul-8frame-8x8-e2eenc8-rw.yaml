@@ -1,0 +1,50 @@
+# 真机（MotionMEM realworld-v1）modulation 8×8 + E2E-Enc：可训练 Wan latent encoder 8 层、随机初始化。
+# 以 perceptual-framesamp-modul-8frame-8x8-e2eenc.yaml（1 层，留作对拍基准）为底，只改 encoder.layers 与 store_path；
+# 窗口 33、步长 16、上限 160 不变。每槽 9 个 bf16 raw latent（表布局 motion-raw9bf16-grid16-demopad17-v1）。
+budget: 512
+num_views: 1
+token_per_image: 64
+streaming_obs_horizon: 16
+pool_type: mean
+use_pos_emb: true
+use_state_emb: false
+memory_feature:
+  img:
+    net: identity
+    input_dim: 2048
+  pos:
+    input_dim: 768
+    hidden_dim: 768
+  state:
+    input_dim: 8
+    hidden_dim: 512
+integration_type: modulation
+memory_token_dim: 1024
+representation_type: perceptual
+perceptual_memory:
+  type: frame_sampling
+motion:
+  enabled: true
+  dim: 768                  # encoder 输出维（每槽一个 768 维向量，与 MotionMEM 同）
+  budget: 160               # 槽数（窗数）。模型语义参数，训练、评估与在线侧必须一致；超限直接报错。
+  demo_min_real_frames: 17
+  demo_tail_pad: repeat_last
+  stride: 16
+  window_frames: 33
+  window_direction: forward
+  grid_origin: segment_start
+  store_path: ???            # 真机表没有默认位置，启动时必须由环境变量 MMEVLA_MOTION_STORE 指定
+  encoder_kind: wan_e2e
+  readout: wan_e2e_enc768_s16_v1
+  raw_dim: 16384            # 单个 latent (16,32,32) C→H→W 展平后的维数
+  latents_per_window: 9     # 每槽 latent 数；传输长度 = budget × latents_per_window = 1440
+  encoder:
+    layers: 8
+    width: 768
+    heads: 12
+    mlp_ratio: 4            # SwiGLU 实际隐层以 d3213de 的 2048 为准
+    dropout: 0.0
+    norm: vae_config        # 标准化常数取 Wan VAE config 的 latents_mean / latents_std（D1）
+  pos_dim: 256
+  frame_size: 256
+  online_gpu: 4             # 只供在线 sidecar 使用，训练不读取。
