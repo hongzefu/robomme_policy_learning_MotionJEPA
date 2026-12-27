@@ -44,6 +44,7 @@ from mme_vla_suite.datastore import (
 )
 from mme_vla_suite.datastore import motion_store as ms
 from mme_vla_suite.shared.sampling import MEM_ORDER_SENTINEL, even_sampling_indices, memory_order, pad_times
+from mme_vla_suite.training.realworld_view import is_realworld_manifest, load_view
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +76,7 @@ class FrameSampDataset(Dataset):
         manifest_path: str | None = None,
         verify_level: str = "fast",
         motion_root: str | None = None,
+        view_path: str | None = None,
     ):
         # ―― 形制断言即文档（G13 成对白名单，拒绝 expert 与错配；显式 raise 不用 assert）――
         hc = history_config
@@ -165,6 +167,12 @@ class FrameSampDataset(Dataset):
             raise ValueError(
                 f"清单派生样本数 {len(self._epis_of)} != meta.num_exec_samples "
                 f"{self._meta.num_exec_samples}")
+
+        # ―― 真机训练视图：视图行号 → 原始样本号；仿真库没有视图，样本号就是文件号 ――
+        if is_realworld_manifest(manifest) != (view_path is not None):
+            raise ValueError("真机库必须指定训练视图（不退回全集），仿真库不能带视图: "
+                             f"manifest={self._manifest_path} view={view_path}")
+        self._view = load_view(view_path, manifest) if view_path is not None else None
 
         self.action_horizon = action_horizon
         self.state_norm_stats = data_config.norm_stats["state"]
@@ -257,7 +265,7 @@ class FrameSampDataset(Dataset):
             m.close()
 
     def __len__(self) -> int:
-        return len(self._epis_of)
+        return len(self._epis_of) if self._view is None else len(self._view)
 
     # ―― 装配（与旧路径逐字对齐处已注明）――
     def _normalize_state(self, state):
@@ -311,8 +319,11 @@ class FrameSampDataset(Dataset):
 
     def __getitem__(self, idx):
         idx = int(idx)
-        if not 0 <= idx < len(self._epis_of):
-            raise IndexError(f"样本 idx 越界: {idx} ∉ [0, {len(self._epis_of)})")
+        if not 0 <= idx < len(self):
+            raise IndexError(f"样本 idx 越界: {idx} ∉ [0, {len(self)})")
+        view, view_row = self._view, idx
+        if view is not None:
+            idx = int(view.sample_id[view_row])
         store = self._ensure_store()
         g = int(self._epis_of[idx])
         step = int(self._step_of[idx])
@@ -328,8 +339,11 @@ class FrameSampDataset(Dataset):
                 f"清单推导 ({g}, {step})——行号错位或清单/源库不配套")
 
         data["actions"] = data["actions"][: self.action_horizon]   # 与旧路径逐字相同
-        data.pop("simple_subgoal_online")
-        data.pop("grounded_subgoal_online")
+        if view is None:
+            data.pop("simple_subgoal_online")
+            data.pop("grounded_subgoal_online")
+        elif data["actions"].shape != (20, 8):
+            raise ValueError(f"data/{idx}.pkl 动作块形状 {data['actions'].shape} != (20, 8)")
 
         frames = even_sampling_indices(step, self._max_frames)     # 同一函数 import（R4）
         frames_arr = np.asarray(frames, dtype=np.int64)
@@ -338,6 +352,10 @@ class FrameSampDataset(Dataset):
         pos = store.pos_rows(frames_arr)           # (n,tokens_per_frame,768) f32
         stt = store.state_rows(rows)               # (n,8) f32
         n = len(frames)
+        if view is not None and view.swap_from[view_row] >= 0:
+            # 换帧：两路当前图和最后一个有效记忆格（即当前帧）的图像特征取演示段同序号的帧，位置和状态不变
+            data["image"], data["wrist_image"] = view.demo_images(view_row)
+            img[n - 1] = store.read_image_rows([self._row_base[g] + view.swap_from[view_row]])[0]
         img, pos, stt, mask = self._pad(img, pos, stt, n)
 
         # 与旧路径 _prepare_frame_sampling 的 reshape/repeat 逐字对齐：

@@ -16,6 +16,8 @@ compute_norm_stats=True)`）的等价性要点：
 默认写生产路径会让任何验证/试跑静默覆盖基线。写生产路径必须显式给出。
 """
 
+from concurrent.futures import ThreadPoolExecutor
+
 import tqdm
 import tyro
 import numpy as np
@@ -51,18 +53,23 @@ class _PklSampleDataset(Dataset):
     """最小 pkl 读取器：等价于旧 RoboMMEDataset 在 history_config=None、
     compute_norm_stats=True 下的行为（八要点见模块 docstring）。"""
 
-    def __init__(self, dataset_path: str, action_horizon: int):
+    def __init__(self, dataset_path: str, action_horizon: int, sample_ids=None):
         self.dataset_path = dataset_path
         self.action_horizon = action_horizon
         with open(os.path.join(self.dataset_path, "meta", "stats.json")) as f:
             self.stats = json.load(f)
+        self.sample_ids = sample_ids      # 只取这些原始样本号；None = 全集（仿真）
 
     def __len__(self):
+        if self.sample_ids is not None:
+            return len(self.sample_ids)
         if "execution_samples" in self.stats:
             return self.stats["execution_samples"]
         return self.stats["total_samples"]
 
     def __getitem__(self, idx):
+        if self.sample_ids is not None:
+            idx = int(self.sample_ids[idx])
         with open(os.path.join(self.dataset_path, "data", f"{idx}.pkl"), "rb") as f:
             data = pickle.load(f)
         data["actions"] = data["actions"][: self.action_horizon]
@@ -147,6 +154,48 @@ def main(
     output_path = pathlib.Path(output_dir) / data_config.repo_id
     print(f"Writing stats to: {output_path}")
     normalize.save(output_path, norm_stats)
+
+
+def main_realworld(dataset_path: str, manifest_path: str, view_path: str, output_dir: str) -> dict:
+    """真机统计：按原始版视图的行序切批，最后不满一批的也算。写出 norm_stats.json 和 norm_record.json。"""
+    from mme_vla_suite.datastore import load_manifest
+    from mme_vla_suite.training.realworld_view import load_view, norm_stats_sha256
+
+    out = pathlib.Path(output_dir)
+    if out.exists():
+        raise FileExistsError(f"统计目录已存在，不覆盖: {out}")
+    view = load_view(view_path, load_manifest(manifest_path))
+    if view.name != "orig":
+        raise ValueError(f"归一化统计只按原始版视图算，收到 {view.name!r}")
+    config = _config.get_config("mme_vla_suite_rw_jia")
+    data_config = config.data.create(config.assets_dirs, config.model)
+    dataset = TransformedDataset(
+        _PklSampleDataset(dataset_path, config.model.action_horizon, view.sample_id),
+        [*data_config.repack_transforms.inputs, *data_config.data_transforms.inputs, RemoveStrings()])
+
+    def load(row):
+        item = dataset[row]
+        return item["state"], item["actions"]
+
+    batch_size = 128
+    stats = {"state": normalize.RunningStats(), "actions": normalize.RunningStats()}
+    count = batches = 0
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for start in tqdm.tqdm(range(0, len(dataset), batch_size), desc="真机统计"):
+            items = list(pool.map(load, range(start, min(start + batch_size, len(dataset)))))
+            stats["state"].update(np.stack([s for s, _ in items]))
+            stats["actions"].update(np.stack([a for _, a in items]))
+            count += len(items)
+            batches += 1
+    norm_stats = {key: s.get_statistics() for key, s in stats.items()}
+    normalize.save(out, norm_stats)
+    record = {"num_samples": count, "num_batches": batches, "batch_size": batch_size,
+              "last_batch": count - (batches - 1) * batch_size,
+              "view": view.name, "view_sha256": view.sha256, "manifest_sha256": view.manifest_sha256,
+              "arrays_sha256": norm_stats_sha256(normalize.load(out))}
+    (out / "norm_record.json").write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n")
+    print(f"NORM_WRITTEN samples={count} batches={batches} last_batch={record['last_batch']} -> {out}")
+    return record
 
 
 if __name__ == "__main__":
