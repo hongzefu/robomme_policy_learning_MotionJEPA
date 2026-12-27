@@ -23,6 +23,7 @@ from mme_vla_suite.models.integration.history_observation import (
 )
 from mme_vla_suite.models.integration import history_gemma as _gemma
 from mme_vla_suite.models.config.utils import get_history_config
+from mme_vla_suite.models.representation.percep_mem import is_e2e as _is_e2e, e2e_slot_latents as _e2e_slot_latents
 
 
 logger = logging.getLogger("history-pi0")
@@ -81,8 +82,13 @@ def _motion_specs(history_config, batch_size: int) -> dict:
     if not _motion_enabled(history_config):
         return {}
     m = history_config.motion
+    if _is_e2e(m):
+        # E2E：motion_emb 为 (b, budget·9, 16384) bf16 原字节（数据通路不转换）；pos / mask / mem_order 仍按 budget 个槽
+        emb = jax.ShapeDtypeStruct([batch_size, _e2e_slot_latents(m), int(m.raw_dim)], jnp.bfloat16)
+    else:
+        emb = jax.ShapeDtypeStruct([batch_size, int(m.budget), int(m.dim)], jnp.float32)
     return {
-        "motion_emb": jax.ShapeDtypeStruct([batch_size, int(m.budget), int(m.dim)], jnp.float32),
+        "motion_emb": emb,
         "motion_pos": jax.ShapeDtypeStruct([batch_size, int(m.budget), int(m.pos_dim)], jnp.float32),
         "motion_mask": jax.ShapeDtypeStruct([batch_size, int(m.budget)], jnp.bool_),
         "mem_order": jax.ShapeDtypeStruct([batch_size, int(history_config.budget) + int(m.budget)], jnp.int32),
@@ -343,9 +349,10 @@ class HistoryPi0(BaseModel):
         # 非 None 闸：HistAugObservation.from_dict 缺键静默为 None，jaxtyping 在跨 jit 的 pytree 解包上被 disable，不能指望它兜底
         if obs.motion_emb is None or obs.motion_pos is None or obs.motion_mask is None or obs.mem_order is None:
             raise ValueError("motion.enabled=true 但 observation 缺 motion_emb / motion_pos / motion_mask / mem_order")
-        budget = int(self.mem_encoder.motion_budget)
-        if obs.motion_emb.shape[1] != budget:
-            raise ValueError(f"motion_emb.shape[1]={obs.motion_emb.shape[1]} != motion.budget {budget}")
+        # motion_emb 第 1 维：非 E2E 等于 motion.budget；E2E 为 budget × latents_per_window（1440）
+        n_emb = int(self.mem_encoder.motion_emb_len)
+        if obs.motion_emb.shape[1] != n_emb:
+            raise ValueError(f"motion_emb.shape[1]={obs.motion_emb.shape[1]} != {n_emb}")
         input_mask = jnp.concatenate([obs.static_mask, obs.motion_mask], axis=1)
         # 形状闸：长度写错时 take_along_axis 不报错，会静默把记忆段截成 mem_order 的长度；越界与非置换的守卫在 dataloader 侧
         if not (obs.mem_order.shape[1] == tokens.shape[1] == input_mask.shape[1]):

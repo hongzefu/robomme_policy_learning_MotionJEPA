@@ -1,8 +1,15 @@
 from collections.abc import Iterator, Sequence
+import atexit
+import ctypes
+import errno
 import logging
 import multiprocessing
 import os
+import queue
+import sys
+import threading
 import typing
+import weakref
 from typing import Literal, Protocol, SupportsIndex, TypeVar
 import time
 
@@ -62,6 +69,33 @@ class TransformedDataset(Dataset[T_co]):
 
     def __len__(self) -> int:
         return len(self._dataset)
+
+
+class PreallocMotionDataset(Dataset):
+    """E2E 专用的批取数外壳（移植自旁支 11d84600）：整批 motion_emb（批 128 时约 6 GB）先在共享内存里一次分配，
+    逐样本 ``getitem_into`` 把表行直接写进第 j 行，省掉逐样本分配、整批 stack 和送进队列时的三遍拷贝；字节不变。
+    返回 (其余键的逐样本列表, motion_emb 整批 tensor)，由 ``_collate_prealloc`` 拼成批。"""
+
+    def __init__(self, transformed: TransformedDataset):
+        self._transformed = transformed
+
+    def __len__(self) -> int:
+        return len(self._transformed)
+
+    def __getitem__(self, index):
+        return self._transformed[index]
+
+    def __getitems__(self, indices):                     # torch 的批取数钩子
+        source, transform = self._transformed._dataset, self._transformed._transform
+        tensor, buf = _shared_empty((len(indices), *source.motion_emb_shape), source.motion_emb_dtype)
+        items = []
+        for j, i in enumerate(indices):
+            item = transform(source.getitem_into(i, buf[j]))
+            if not np.shares_memory(item["motion_emb"], buf[j]):
+                raise RuntimeError("transforms 换掉了预分配的 motion_emb")
+            item["motion_emb"] = None
+            items.append(item)
+        return items, tensor
 
 
 class IterableTransformedDataset(IterableDataset[T_co]):
@@ -397,6 +431,7 @@ class TorchDataLoader:
         num_workers: int = 0,
         seed: int = 0,
         framework: str = "jax",
+        prefetch_factor: int | None = None,
     ):
         """Create a PyTorch data loader.
 
@@ -412,7 +447,12 @@ class TorchDataLoader:
             num_workers: The number of worker processes to use. If zero, the data loader will
                 execute in the main process.
             seed: The seed to use for shuffling the data.
+            prefetch_factor: Batches prefetched per worker; None keeps the torch default.
         """
+        # 只有 E2E 数据集带 motion_emb_shape；其余数据集下面每一项都和原来相同
+        self._prealloc = hasattr(getattr(dataset, "_dataset", None), "motion_emb_shape")
+        if self._prealloc:
+            dataset = PreallocMotionDataset(dataset)
         if jax.process_count() > 1:
             raise NotImplementedError("Data loading with multiple processes is not supported.")
 
@@ -443,10 +483,11 @@ class TorchDataLoader:
             num_workers=num_workers,
             multiprocessing_context=mp_context,
             persistent_workers=num_workers > 0,
-            collate_fn=_collate_fn_shm,
-            worker_init_fn=_worker_init_fn,
+            collate_fn=_collate_prealloc if self._prealloc else _collate_fn_shm,
+            worker_init_fn=_worker_init_prealloc if self._prealloc else _worker_init_fn,
             drop_last=True,
             generator=generator,
+            **({} if prefetch_factor is None or num_workers == 0 else {"prefetch_factor": prefetch_factor}),
         )
 
     @property
@@ -454,6 +495,13 @@ class TorchDataLoader:
         return self._data_loader
 
     def __iter__(self):
+        if self._prealloc:
+            background = _BackgroundBatches(self)
+            try:
+                yield from background
+            finally:
+                background.close()
+            return
         num_items = 0
         while True:
             data_iter = iter(self._data_loader)
@@ -471,6 +519,165 @@ class TorchDataLoader:
                     yield jax.tree.map(lambda x: jax.make_array_from_process_local_data(self._sharding, x), batch)
                 else:
                     yield jax.tree.map(torch.as_tensor, batch)
+
+
+_END = object()
+_JOIN_TIMEOUT_S = 60.0
+
+
+class _BackgroundBatches:
+    """E2E 的批迭代器（移植自旁支 11d84600）：取批和预建页表放后台线程，主线程只做送显卡；用完的主机批交给释放线程。
+
+    批的顺序与字节和同步取批相同。``close()`` 先等取批线程收完手上这一批，再关底层 torch 迭代器：
+    反过来（旁支的次序）时 torch 已把 worker 标成不可用，取批线程会在 next 里一直空等。耗尽、异常、生成器关闭和进程退出都走它。
+    """
+
+    def __init__(self, loader: "TorchDataLoader"):
+        self._loader = loader
+        self._q: queue.Queue = queue.Queue(maxsize=1)
+        self._stop = threading.Event()
+        self._torch_iter = None
+        self._closed = False
+        self._releaser = _Releaser()
+        self._thread = threading.Thread(target=self._run, name="motion-prefetch", daemon=True)
+        self._thread.start()
+        ref = weakref.ref(self)                              # 弱引用，不延长迭代器寿命
+        self._atexit = lambda: (it := ref()) is not None and it.close()
+        atexit.register(self._atexit)
+
+    def _put(self, x) -> bool:
+        while not self._stop.is_set():
+            try:
+                self._q.put(x, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    def _run(self):
+        loader, num_items = self._loader, 0
+        try:
+            while not self._stop.is_set():
+                self._torch_iter = iter(loader._data_loader)
+                while not self._stop.is_set():
+                    if loader._num_batches is not None and num_items >= loader._num_batches:
+                        self._put(_END)
+                        return
+                    try:
+                        batch = next(self._torch_iter)
+                    except StopIteration:
+                        break                                # 一轮取完，重开
+                    batch = _from_shared_torch(batch)
+                    num_items += 1
+                    _madvise(batch["motion_emb"], _MADV_POPULATE_READ)
+                    if not self._put(batch):
+                        return
+                    del batch
+        except BaseException as e:  # noqa: BLE001  交给主线程抛出
+            self._put(e)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        x = self._q.get()
+        if x is _END:
+            raise StopIteration
+        if isinstance(x, BaseException):
+            raise x
+        sharding = self._loader._sharding
+        if sharding is not None:
+            out = jax.tree.map(lambda a: jax.make_array_from_process_local_data(sharding, a), x)
+        else:
+            out = jax.tree.map(torch.as_tensor, x)
+        self._releaser.hand_over(x)
+        return out
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._stop.set()
+        self._thread.join(_JOIN_TIMEOUT_S)
+        it = self._torch_iter
+        if it is not None and hasattr(it, "_shutdown_workers"):
+            it._shutdown_workers()
+            if self._loader._data_loader._iterator is it:    # persistent_workers：下次重建，不复用已关的迭代器
+                self._loader._data_loader._iterator = None
+        self._releaser.close()
+        atexit.unregister(self._atexit)
+
+
+class _Releaser:
+    """释放线程：收到第 N 批时才丢掉第 N−1 批的引用，把约 6 GB 共享内存的归还挪出主线程。
+
+    队列容量必须为 1：旁支用无界队列时，释放稍慢于取批，待释放的批就一直堆积，训到约 7,560 步撑满 /dev/shm。
+    """
+
+    def __init__(self):
+        self._q: queue.Queue = queue.Queue(maxsize=1)
+        self._t = threading.Thread(target=self._run, name="motion-release", daemon=True)
+        self._t.start()
+
+    def _run(self):
+        held = None
+        while held is not _END:
+            nxt = self._q.get()
+            held = nxt                                       # 上一批在这里释放
+            del nxt
+
+    def hand_over(self, batch) -> None:
+        self._q.put(batch)
+
+    def close(self) -> None:
+        self._q.put(_END)
+        self._t.join(_JOIN_TIMEOUT_S)
+
+
+_MADV_POPULATE_READ, _MADV_POPULATE_WRITE = 22, 23           # Linux 5.14 起
+
+
+def _madvise(a: np.ndarray, advice: int) -> None:
+    """对数组所在页整段预建页表，只为省缺页时间，不改字节；内核不认识这个参数（EINVAL）就跳过，按需缺页照样正确。"""
+    page = os.sysconf("SC_PAGE_SIZE")
+    addr = a.__array_interface__["data"][0]
+    start = addr - addr % page
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.madvise(ctypes.c_void_p(start), ctypes.c_size_t(addr + a.nbytes - start), advice) != 0:
+        err = ctypes.get_errno()
+        if err != errno.EINVAL:
+            raise OSError(err, f"madvise({advice}) 失败: {os.strerror(err)}")
+
+
+def _shared_empty(shape, dtype) -> tuple[torch.Tensor, np.ndarray]:
+    """在共享内存里直接分配 bf16 数组，返回 (torch tensor, 同一内存的 numpy 视图)；送进队列时不再拷贝。"""
+    if dtype != ml_dtypes.bfloat16:
+        raise ValueError(f"只支持 bfloat16，得到 {dtype}")
+    n = int(np.prod(shape, dtype=np.int64))
+    storage = torch.UntypedStorage._new_shared(n * 2)
+    t = torch.empty((0,), dtype=torch.uint16).set_(storage, 0, tuple(shape))
+    view = t.numpy()
+    _madvise(view, _MADV_POPULATE_WRITE)
+    return t.view(torch.bfloat16), view.view(ml_dtypes.bfloat16)
+
+
+def _collate_prealloc(fetched):
+    items, motion_emb = fetched
+    batch = _collate_fn_shm(items)
+    batch["motion_emb"] = motion_emb
+    return batch
+
+
+def _worker_init_prealloc(worker_id: int) -> None:
+    _worker_init_fn(worker_id)
+    # worker 正常收尾后，解释器退出时的 C 层静态析构会 SIGABRT（旁支实测）；此时已无待交付数据，刷完输出直接退出
+    atexit.register(_worker_exit_now)
+
+
+def _worker_exit_now() -> None:
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
 
 
 def _collate_fn(items):

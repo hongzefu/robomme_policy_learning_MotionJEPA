@@ -1,8 +1,10 @@
 import json
 import logging
+import os
 import pathlib
 from typing import Any
 
+from flax import nnx
 import jax.numpy as jnp
 
 import dataclasses
@@ -13,6 +15,7 @@ import openpi.transforms as transforms
 
 import mme_vla_suite.policies.policy as _policy
 import mme_vla_suite.training.config as _config
+from mme_vla_suite.models.representation.percep_mem import is_e2e
 
 
 
@@ -61,6 +64,54 @@ def _assert_param_tree_exact(model, params) -> None:
     extra = sorted(ckpt_paths - model_paths)
     if missing or extra:
         raise ValueError(f"严格恢复失败：模型有而 checkpoint 缺 {missing[:5]}…（{len(missing)}），checkpoint 多出 {extra[:5]}…（{len(extra)}）")
+
+
+# E2E run 的 motion_provenance.json 必备字段；policy_encoder 由训练入口按实际模型写（层数、参数量）
+E2E_PROV_KEYS = ("vae", "encoder_kind", "readout", "table_kind", "raw9_source_sha256", "policy_encoder")
+
+
+def check_e2e_provenance(mcfg, prov: dict, params, run_root) -> None:
+    """E2E run 的来源校验：身份字段与快照、本仓实现一致；policy_encoder 记录的层数与参数量等于实际加载的模型。
+
+    ``params`` 为已加载模型的参数（nnx.State 或纯 dict）。
+    """
+    from mme_vla_suite.datastore import motion_store as ms
+    from mme_vla_suite.models.representation import percep_mem as pm
+    from mme_vla_suite.shared import wan_raw9
+
+    missing = [k for k in E2E_PROV_KEYS if prov.get(k) is None]
+    if missing:
+        raise ValueError(f"E2E run 的 motion_provenance.json 缺字段 {missing}: {run_root}")
+    groups = pm.e2e_param_group_counts(params)
+    pe = prov["policy_encoder"]
+    diffs = [f"{name}: 记录={got!r} 期望={want!r}" for name, got, want in (
+        ("encoder_kind", prov["encoder_kind"], pm.E2E_ENCODER_KIND),
+        ("readout", prov["readout"], pm.E2E_READOUT),
+        ("快照 motion.readout", mcfg.get("readout", None), pm.E2E_READOUT),
+        ("table_kind", prov["table_kind"], ms.E2E_TABLE_KIND),
+        ("raw9_source_sha256", prov["raw9_source_sha256"], wan_raw9.source_sha256()),
+        ("policy_encoder.layers", pe.get("layers"), sum(g.startswith("blocks/") for g in groups)),
+        ("policy_encoder.parameter_count", pe.get("parameter_count"), sum(groups.values())),
+    ) if got != want]
+    if diffs:
+        raise ValueError(f"E2E run 来源不符: {run_root}\n  " + "\n  ".join(diffs))
+
+
+def _make_e2e_motion_client(mcfg, run_root: pathlib.Path, params, motion_stub: bool):
+    """E2E 的在线 sidecar 句柄：sidecar 只跑 Wan VAE、回 fp32 raw latent，客户端转 bf16；可训练编码器在模型内。"""
+    from mme_vla_suite.models.representation import percep_mem as pm
+    from mme_vla_suite.policies.motion_client import MotionEncoderClient
+    from mme_vla_suite.shared import wan_raw9
+
+    prov_path = run_root / "motion_provenance.json"
+    prov = json.loads(prov_path.read_text(encoding="utf-8")) if prov_path.is_file() else {}
+    if not motion_stub:
+        check_e2e_provenance(mcfg, prov, params, run_root)
+    # sidecar 卡号：环境变量优先（异机、按所选卡运行），否则用快照里的 motion.online_gpu
+    online_gpu = os.environ.get("MMEVLA_MOTION_ONLINE_GPU") or mcfg.get("online_gpu", 1)
+    return MotionEncoderClient(
+        online_gpu=online_gpu, stub=motion_stub, store_provenance={"vae": prov.get("vae")},
+        encoder_kind=pm.E2E_ENCODER_KIND, readout=pm.E2E_READOUT, expected_raw9_sha256=wan_raw9.source_sha256())
 
 
 def create_trained_policy(
@@ -133,7 +184,9 @@ def create_trained_policy(
     #    motion_stub=True 时用 stub 档（P1–P4 测试）；关闭态为 None
     motion_enc_fn = None
     mcfg = getattr(train_config.model.history_config, "motion", None) if not isinstance(train_config.model.history_config, str) else None
-    if mcfg is not None and mcfg.get("enabled", False):
+    if mcfg is not None and mcfg.get("enabled", False) and is_e2e(mcfg):
+        motion_enc_fn = _make_e2e_motion_client(mcfg, run_root, nnx.state(model, nnx.Param), motion_stub)
+    elif mcfg is not None and mcfg.get("enabled", False):
         from mme_vla_suite.policies.motion_client import MotionEncoderClient
         prov_path = run_root / "motion_provenance.json"
         prov = json.loads(prov_path.read_text(encoding="utf-8")) if prov_path.is_file() else {}

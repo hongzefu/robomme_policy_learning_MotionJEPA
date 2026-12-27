@@ -7,6 +7,10 @@
 - 握手：子进程上报 provenance（VAE / encoder / flags / 协议 sha）；与离线库 `store_meta.provenance` 逐键比对（排除 hostname / pid / 路径），任一不等 raise。
 - 接口契约：`motion_enc_fn(frames: (33,256,256,3) uint8 C 连续) -> (768,) float32`；请求同步、一次一窗、`threading.Lock` 互斥。
 - 只依赖 numpy 与标准库。
+- E2E（`encoder_kind="wan_e2e"`，移植自旁支 11d84600）：argv 加 `--encoder-kind`、不传 encoder 参数；握手比 encoder_kind / readout /
+  raw9_source_sha256 与 vae 段（没有 encoder 段）；`__call__` 收 589,824 B → (9,16,32,32) f32 → `flatten_raw9` → 立即调
+  `raw_bf16.raw9_f32_to_bf16`（与离线转表同一函数；在线唯一的 fp32→bf16 转换点）→ 返回 (9,16384) bf16。
+  未传 `encoder_kind` 时启动参数与握手比对逐字不变。
 """
 
 from __future__ import annotations
@@ -38,14 +42,20 @@ PROV_SAME_ENC = ("checkpoint", "checkpoint_sha256", "checkpoint_epoch", "arch", 
                  "cublas_pkg", "cudnn_pkg", "module_sha256", "encoder_src_sha256", "env", "gpu_name",
                  "compute_cap", "sm_count", "driver", "flags")
 
+E2E_ENCODER_KIND = "wan_e2e"          # 与 percep_mem.E2E_ENCODER_KIND 同值（字面量，避免客户端多导入模型模块）
+
 
 class MotionEncoderClient:
     def __init__(self, *, online_gpu: int | str, encoder_run_dir: str | None = None, checkpoint: str = "checkpoint_epoch_72.pt",
                  expected_ckpt_sha256: str | None = None, store_provenance: dict | None = None, stub: bool = False,
                  v1_store: str | pathlib.Path | None = None, handshake_timeout: float = P.HANDSHAKE_TIMEOUT_S,
-                 source_run: str | None = None):
+                 source_run: str | None = None, encoder_kind: str | None = None, readout: str | None = None,
+                 expected_raw9_sha256: str | None = None):
         self._lock = threading.Lock()
         self.stub = bool(stub)
+        if encoder_kind not in (None, E2E_ENCODER_KIND):
+            raise ValueError(f"未知 motion encoder_kind: {encoder_kind!r}")
+        self.encoder_kind = encoder_kind
         # v1-store 根：显式参数 > MMEVLA_V1_STORE（worktree 开发时指到主树）> 仓库内 v1-store
         v1 = pathlib.Path(v1_store or os.environ.get("MMEVLA_V1_STORE") or (_REPO_ROOT / "v1-store"))
         if source_run is not None:
@@ -69,7 +79,9 @@ class MotionEncoderClient:
                 "--fd", str(child_sock.fileno())]
         if self.stub:
             argv.append("--stub")
-        else:
+        if encoder_kind is not None:
+            argv += ["--encoder-kind", encoder_kind]
+        elif not self.stub:
             argv += ["--encoder-run-dir", str(encoder_run_dir or v1 / "external/motionjepa/wan-full1600-filter2-b176x4-72ep-a"),
                      "--checkpoint", checkpoint]
             if expected_ckpt_sha256:
@@ -95,6 +107,12 @@ class MotionEncoderClient:
         if bool(self.provenance.get("stub")) != self.stub:
             self.close()
             raise RuntimeError("sidecar 的 stub 标记与客户端不一致")
+        if encoder_kind is not None:
+            want = {"encoder_kind": encoder_kind, "readout": readout, "raw9_source_sha256": expected_raw9_sha256}
+            got = {k: self.provenance.get(k) for k in want}
+            if got != want:
+                self.close()
+                raise RuntimeError(f"sidecar 的 E2E 身份不符: sidecar={got} 期望={want}")
         if not self.stub:
             if store_provenance is None:
                 self.close()
@@ -105,7 +123,11 @@ class MotionEncoderClient:
 
     def check_provenance(self, store_prov: dict) -> None:
         diffs = []
-        for section, keys in (("vae", PROV_SAME_VAE), ("encoder", PROV_SAME_ENC)):
+        if self.encoder_kind is None:
+            sections = (("vae", PROV_SAME_VAE), ("encoder", PROV_SAME_ENC))
+        else:   # E2E 没有 encoder 段；vae 段的 encoder_src_sha256 是冻结 encoder 的源码摘要，这条路径不用它
+            sections = (("vae", tuple(k for k in PROV_SAME_VAE if k != "encoder_src_sha256")),)
+        for section, keys in sections:
             a, b = self.provenance.get(section, {}), store_prov.get(section, {})
             for k in keys:
                 if a.get(k) != b.get(k):
@@ -125,9 +147,14 @@ class MotionEncoderClient:
             deadline = time.monotonic() + P.REQUEST_TIMEOUT_S
             t0 = time.perf_counter()
             P.send_all(self._sock, P.encode_request(start_frame, payload))
-            raw = P.recv_response(self._sock, deadline)
+            raw = P.recv_response(self._sock, deadline,
+                                  P.RESPONSE_BYTES if self.encoder_kind is None else P.RAW9_RESPONSE_BYTES)
             self.total_s += time.perf_counter() - t0
             self.n_calls += 1
+        if self.encoder_kind is not None:
+            from mme_vla_suite.shared.raw_bf16 import raw9_f32_to_bf16
+            from mme_vla_suite.shared.wan_raw9 import RAW9_INPUT_SHAPE, flatten_raw9
+            return raw9_f32_to_bf16(flatten_raw9(np.frombuffer(raw, dtype=np.float32).reshape(RAW9_INPUT_SHAPE)))
         return np.frombuffer(raw, dtype=np.float32).copy()
 
     def close(self) -> None:

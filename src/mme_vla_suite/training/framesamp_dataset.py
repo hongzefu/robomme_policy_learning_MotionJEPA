@@ -43,6 +43,7 @@ from mme_vla_suite.datastore import (
     run_full_checks,
 )
 from mme_vla_suite.datastore import motion_store as ms
+from mme_vla_suite.models.representation.percep_mem import is_e2e
 from mme_vla_suite.shared.sampling import MEM_ORDER_SENTINEL, even_sampling_indices, memory_order, pad_times
 from mme_vla_suite.training.realworld_view import is_realworld_manifest, load_view
 
@@ -191,6 +192,10 @@ class FrameSampDataset(Dataset):
         if self._motion_enabled:
             self._motion_root = pathlib.Path(motion_root)
             self._motion_meta = ms.MotionMeta.load(self._motion_root)
+            self._motion_e2e = is_e2e(mcfg)
+            _req(self._motion_e2e == (self._motion_meta.raw["layout"] == ms.LAYOUT_RAW9BF16),
+                 f"encoder_kind={mcfg.get('encoder_kind')!r} 与 motion 表布局 {self._motion_meta.raw['layout']} 不配"
+                 "（bf16 latent 表只配 E2E 编码器）")
             has_min, has_pad = "demo_min_real_frames" in mcfg, "demo_tail_pad" in mcfg
             _req(has_min == has_pad, "demo_min_real_frames 与 demo_tail_pad 必须同时提供或同时缺省")
             got_min = mcfg.get("demo_min_real_frames", 33)
@@ -206,6 +211,10 @@ class FrameSampDataset(Dataset):
             self._motion_entries = self._motion_meta.entries
             self._motion_budget = int(mcfg.budget)
             self._motion_pos_dim = int(mcfg.pos_dim)
+            if self._motion_e2e:
+                # 单样本 motion_emb 的形状与 dtype：(budget·9, 16384) bf16。数据加载器据此整批预分配，再逐样本调 getitem_into
+                self.motion_emb_shape = (self._motion_budget * int(mcfg.latents_per_window), int(mcfg.raw_dim))
+                self.motion_emb_dtype = self._motion_meta.spec.np_dtype
             # 零截断契约的预检：每 episode 的最大合法起点数 ≤ 预算，超过即报 episode 身份（禁止静默裁剪）
             for e in self._motion_entries:
                 mx = ms.max_visible_count(e)
@@ -317,7 +326,23 @@ class FrameSampDataset(Dataset):
         times = pad_times(frames, B)
         return out_emb, out_pos, mask, times
 
+    def _fill_motion_e2e(self, rows_m, out: np.ndarray | None) -> np.ndarray:
+        """k 个可见窗的表行原字节写进 (budget·9, 16384) 的前 k·9 行，其余清零；不做 dtype 转换。"""
+        if out is None:
+            out = np.empty(self.motion_emb_shape, self.motion_emb_dtype)
+        n = len(rows_m) * self._motion_meta.row_shape[0]
+        self._ensure_motion_store().rows_into(rows_m, out[:n].reshape((len(rows_m),) + self._motion_meta.row_shape))
+        out[n:] = 0
+        return out
+
     def __getitem__(self, idx):
+        return self._getitem(idx, None)
+
+    def getitem_into(self, idx, motion_emb_out: np.ndarray):
+        """同 ``__getitem__``，但 E2E 的 motion_emb 直接写进调用方预分配的槽位并以它交付。"""
+        return self._getitem(idx, motion_emb_out)
+
+    def _getitem(self, idx, motion_emb_out):
         idx = int(idx)
         if not 0 <= idx < len(self):
             raise IndexError(f"样本 idx 越界: {idx} ∉ [0, {len(self)})")
@@ -376,13 +401,15 @@ class FrameSampDataset(Dataset):
                     f"样本 idx={idx} (g={g}, t={step}) 合法 motion 起点数 {k} > motion.budget {self._motion_budget}")
             mstore = self._ensure_motion_store()
             # ②′ 查表：motion 行 (k,768) f32；起点帧 pos 行第 0 行前 pos_dim 维（时间码，纯切片）
-            memb = mstore.rows(rows_m) if k else np.zeros((0, ms.MOTION_ROW_SHAPE[0]), np.float32)
+            # E2E 的 bf16 latent 不经 _pad_motion（它固定 f32）：这里给零宽占位，pos / 掩码 / 时刻仍走同一条填充
+            memb = (np.zeros((k, 0), np.float32) if self._motion_e2e
+                    else mstore.rows(rows_m) if k else np.zeros((0, ms.MOTION_ROW_SHAPE[0]), np.float32))
             mpos = (np.ascontiguousarray(store.pos_rows(f_m)[:, 0, : self._motion_pos_dim])
                     if k else np.zeros((0, self._motion_pos_dim), np.float32))
             # ③′ 右填充 + ④′ 两路按 (全域时刻, 类型) 交错
             memb, mpos, mmask, mtimes = self._pad_motion(memb, mpos, f_m, k)
             ftimes = pad_times(frames_arr, self._max_frames)
-            data["motion_emb"] = memb
+            data["motion_emb"] = self._fill_motion_e2e(rows_m, motion_emb_out) if self._motion_e2e else memb
             data["motion_pos"] = mpos
             data["motion_mask"] = mmask
             data["mem_order"] = memory_order(ftimes, self._tokens_per_frame, mtimes)

@@ -665,6 +665,8 @@ _CONFIGS = [
         wandb_enabled=False,
     ),
 ]
+# 乙：8 层 E2E 编码器，数据和配方与甲相同；记忆配置和换帧版视图由 scripts/realworld/train_jia.py 给定。
+_CONFIGS.append(dataclasses.replace(_CONFIGS[-1], name="rw_yi_swap_e2e8"))
 
 if len({config.name for config in _CONFIGS}) != len(_CONFIGS):
     raise ValueError("Config names must be unique.")

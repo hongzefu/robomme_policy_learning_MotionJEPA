@@ -18,6 +18,7 @@ from mme_vla_suite.datastore import motion_store as ms
 from mme_vla_suite.training.framesamp_dataset import FrameSampDataset
 from mme_vla_suite.models.integration.history_observation import HistAugObservation
 from mme_vla_suite.models.config.utils import get_history_config
+from mme_vla_suite.models.representation.percep_mem import is_e2e
 
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -51,6 +52,9 @@ def _motion_gates(history_config, frame_meta: StoreMeta) -> str | None:
         raise ValueError(f"motion.stride={mcfg.stride} != motion store GRID_STRIDE {ms.GRID_STRIDE}")
     manifest = load_manifest(os.environ.get("MMEVLA_FRAMESAMP_MANIFEST") or frame_meta.manifest_path)
     ms.check_same_source(frame_meta.manifest_sha256, mmeta, manifest)
+    if is_e2e(mcfg):                                       # 表和编码器的配对由 FrameSampDataset 核；E2E 没有 source_run
+        logging.info("motion memory 开启（E2E）：store=%s rows=%d manifest=%s…", motion_root, mmeta.num_rows, mmeta.manifest_sha256[:16])
+        return str(motion_root)
     want = _parse_source_run(str(mcfg.source_run))
     enc = mmeta.provenance.get("encoder", {})
     got = {k: enc.get(k) for k in ("run_name", "checkpoint_name", "epoch", "state_key")}
@@ -119,6 +123,7 @@ def create_data_loader(
     num_batches: int | None = None,
     num_workers: int = 0,
     seed: int = 0,
+    prefetch_factor: int | None = None,
 ) -> DataLoader[tuple[HistAugObservation, _model.Actions]]:
     
     history_config = get_history_config(history_config)
@@ -143,6 +148,7 @@ def create_data_loader(
         num_workers=num_workers,
         seed=seed,
         framework="jax",
+        prefetch_factor=prefetch_factor,
     )
 
     return DataLoaderImpl(data_config, data_loader)
