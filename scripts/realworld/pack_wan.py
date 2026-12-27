@@ -13,7 +13,7 @@ fp32→bf16 只经 ``raw_bf16.raw9_f32_to_bf16``（在线路径用同一个函�
 
 在主环境里跑（纯 CPU）：
   uv run python scripts/realworld/pack_wan.py --manifest <ROOT>/manifest.json \\
-      --latents <ROOT>/motion_wan/shard0 <ROOT>/motion_wan/shard1 --out <ROOT>/motion_wan/table
+      --latents <ROOT>/motion_wan/shard0 <ROOT>/motion_wan/shard1 --out <ROOT>/motion_wan/store
 """
 
 from __future__ import annotations

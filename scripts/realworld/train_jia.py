@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""真机训练入口：定好配置、核对数据和统计，再调用 scripts/training/train.py 的训练主循环。
+"""真机训练入口（甲、乙共用，按 --config 选）：定好配置、核对数据和统计，再调用 scripts/training/train.py 的训练主循环。
 
 三个档位：
   first-batch  用同一套配置读出第一批并打印形状，不建模型；
@@ -17,7 +17,8 @@ import pathlib
 import sys
 
 _REPO = pathlib.Path(__file__).resolve().parents[2]
-HISTORY_CONFIG = {"mme_vla_suite_rw_jia": "perceptual-framesamp-modul-8frame-8x8.yaml"}
+HISTORY_CONFIG = {"mme_vla_suite_rw_jia": "perceptual-framesamp-modul-8frame-8x8.yaml",
+                  "rw_yi_swap_e2e8": "perceptual-framesamp-modul-8frame-8x8-e2eenc8-rw.yaml"}
 # (总批, 步数, 预热, 存档间隔)
 FORMAL_RECIPES = ((128, 30_001, 5_000, 5_000), (64, 60_001, 10_000, 10_000))
 
@@ -38,6 +39,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--save-interval", type=int, default=5_000)
     ap.add_argument("--log-interval", type=int, default=100)
     ap.add_argument("--num-workers", type=int, default=8)
+    ap.add_argument("--prefetch", type=int, help="每个 worker 预取几批；不给就用 torch 默认的 2，乙给 1")
     ap.add_argument("--mem-fraction", type=float, help="XLA 显存预占比例，smoke、formal 必填")
     args = ap.parse_args()
     if args.batch_size % args.devices:
@@ -93,13 +95,20 @@ def first_batch(config, data_config, args, stats_sha: str) -> None:
         config.dataset_path, data_config, history_config=config.model.history_config,
         sharding=jax.sharding.SingleDeviceSharding(jax.devices()[0]), shuffle=True,
         action_horizon=config.model.action_horizon, batch_size=config.batch_size,
-        num_workers=config.num_workers, seed=config.seed)
+        num_workers=config.num_workers, seed=config.seed, prefetch_factor=args.prefetch)
     obs, actions = next(iter(loader))
     tensors = {**{f"image/{k}": v for k, v in obs.images.items()}, "state": obs.state, "actions": actions,
                **{k: getattr(obs, k) for k in ("static_image_emb", "static_pos_emb", "static_mask", "tokenized_prompt")}}
     for key, value in tensors.items():
         print(f"BATCH {key} {tuple(value.shape)} {value.dtype}")
     b = config.batch_size
+    if obs.motion_emb is not None:
+        want = {"motion_emb": ((b, 1440, 16384), "bfloat16"), "motion_pos": ((b, 160, 256), "float32"),
+                "motion_mask": ((b, 160), "bool"), "mem_order": ((b, 672), "int32")}
+        got = {k: (tuple(getattr(obs, k).shape), str(getattr(obs, k).dtype)) for k in want}
+        print(f"BATCH motion {got} visible_windows={np.asarray(obs.motion_mask).sum(1).tolist()}")
+        if got != want:
+            raise SystemExit(f"motion 输入形状不对，应为 {want}")
     ok = (tuple(actions.shape) == (b, 20, 32) and tuple(obs.static_image_emb.shape) == (b, 512, 2048)
           and all(tuple(v.shape) == (b, 224, 224, 3) for v in obs.images.values()) and len(obs.images) == 2
           and bool(np.isfinite(np.asarray(actions)).all()))
@@ -117,6 +126,12 @@ def main() -> None:
     # 库里记的是打包时的绝对路径，换机器后按数据根改指
     os.environ.setdefault("MMEVLA_FRAMESAMP_SOURCE", str(root / "source"))
     os.environ.setdefault("MMEVLA_FRAMESAMP_MANIFEST", str(root / "manifest.json"))
+    if args.config == "rw_yi_swap_e2e8":
+        os.environ.setdefault("MMEVLA_MOTION_STORE", str(root / "motion_wan" / "store"))
+        if args.tier == "smoke" and args.record_dir:      # 末步另记 EMA 摘要和固定输入下的动作，供 check_yi.py smoke 比
+            os.environ["TRAIN_EMA_RECORD_DIR"] = str(args.record_dir.resolve())
+    if args.prefetch:
+        os.environ["TRAIN_PREFETCH_FACTOR"] = str(args.prefetch)
     os.chdir(_REPO)                      # 记忆配置按仓库相对路径读
     sys.path[:0] = [str(_REPO / "src"), str(_REPO / "scripts" / "training")]
 

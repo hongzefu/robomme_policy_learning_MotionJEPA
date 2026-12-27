@@ -15,6 +15,9 @@ layout（40 条小库：它自己的清单、帧库、768 表、bf16 表和样�
   经训练读取器 FrameSampDataset 走 768 与 E2E 两条路径，掩码、位置、排序逐位相等，且 E2E 的 motion_emb 前缀等于新表可见窗行的原字节：
       ``E2E_MEM_LAYOUT=PASS samples=<n> mask_mismatch=0 order_mismatch=0``
 
+blank768：给 layout 生成一张行号索引真实、数值全零的 768 维表。layout 只比掩码、位置、排序，不读 768 维的数值，
+  40 条小库现成的 768 表是旧窗口契约（演示段末窗不补帧），行号对不上，不能用。
+
 误差口径：逐窗 rel_L2 = ‖x−y‖₂/‖y‖₂，再对窗取均方根（rel_rmse）。
 """
 
@@ -152,6 +155,39 @@ def run_layout(args) -> int:
     return 0 if ok else 1
 
 
+def run_blank768(args) -> int:
+    import hashlib
+    import json
+
+    from mme_vla_suite.datastore import motion_store as ms
+    from mme_vla_suite.datastore.manifest import load_manifest
+
+    manifest = load_manifest(args.manifest)
+    spec = ms.LAYOUT_SPECS[ms.LAYOUT]
+    entries = ms.build_index_entries(manifest, spec)
+    index = ms.index_payload(manifest, entries, spec=spec, layout=ms.LAYOUT, mj_repo_commit=None)
+    rows = ms.index_totals(entries)["rows"]
+    (args.out / "meta").mkdir(parents=True)                             # 已存在即报错
+    table = np.zeros((rows,) + ms.MOTION_ROW_SHAPE, np.float32).tobytes()
+    index_bytes = (json.dumps(index, ensure_ascii=False, indent=1) + "\n").encode()
+    (args.out / ms.MOTION_TABLE_RELPATH).write_bytes(table)
+    (args.out / ms.INDEX_RELPATH).write_bytes(index_bytes)
+    meta = {"schema": ms.META_SCHEMA, "layout": ms.LAYOUT, "status": "verified", **spec.fields(), "byte_order": ms.BYTE_ORDER,
+            "array_order": ms.ARRAY_ORDER, "grid_stride": spec.grid_stride, "window_frames": ms.WINDOW_FRAMES,
+            "grid_origin": ms.GRID_ORIGIN, "window_direction": ms.WINDOW_DIRECTION, "truncation_policy": ms.TRUNCATION_POLICY,
+            "frame_size": ms.FRAME_SIZE, "num_rows": rows, "totals": ms.index_totals(entries), "row_order": index["row_order"],
+            "tables": {ms.MOTION_KEY: {"row_shape": list(ms.MOTION_ROW_SHAPE), "dtype": "float32", "row_bytes": ms.MOTION_ROW_BYTES,
+                                       "num_rows": rows, "relpath": ms.MOTION_TABLE_RELPATH, "byte_count": len(table),
+                                       "sha256": hashlib.sha256(table).hexdigest()}},
+            "manifest_sha256": manifest["sha256"], "manifest_path": str(args.manifest.resolve()),
+            "motion_index_relpath": ms.INDEX_RELPATH, "motion_index_sha256": hashlib.sha256(index_bytes).hexdigest(),
+            "provenance": {"note": "数值全零，只供 e2e_mem_vs_motionmem.py layout 比掩码、位置、排序"}}
+    (args.out / ms.META_RELPATH).write_text(json.dumps(meta, ensure_ascii=False, indent=1))
+    ms.MotionMeta.load(args.out)
+    print(f"BLANK768=DONE rows={rows} out={args.out}")
+    return 0
+
+
 def run_encoder(args) -> int:
     import jax
     import jax.numpy as jnp
@@ -203,8 +239,11 @@ def main(argv=None) -> int:
     for q in (e, y):
         q.add_argument("--table768", required=True, type=pathlib.Path)
         q.add_argument("--table16", required=True, type=pathlib.Path)
+    b = sub.add_parser("blank768")
+    b.add_argument("--manifest", required=True, type=pathlib.Path)
+    b.add_argument("--out", required=True, type=pathlib.Path)
     args = ap.parse_args(argv)
-    return run_encoder(args) if args.cmd == "encoder" else run_layout(args)
+    return {"encoder": run_encoder, "layout": run_layout, "blank768": run_blank768}[args.cmd](args)
 
 
 if __name__ == "__main__":

@@ -185,3 +185,65 @@ def test_pack_rejects(tmp_path, case, message):
         edit_meta(tmp_path, "RW001_ep0_demo", worker={"manifest_sha256": "other"})
     r = pack(tmp_path)
     assert r.returncode != 0 and message in r.stderr, r.stderr[-500:]
+
+
+# ── 数据加载：E2E 的预分配、后台取批 ──
+class FakeMotionDataset:
+    motion_emb_shape, motion_emb_dtype = (4, 8), BF16
+
+    def __len__(self):
+        return 12
+
+    def getitem_into(self, i, out):
+        out[:] = np.arange(32, dtype=np.float32).reshape(4, 8).astype(BF16) + BF16.type(i)
+        return {"motion_emb": out, "x": np.full(3, i, np.float32), "none": None}
+
+    def __getitem__(self, i):
+        return self.getitem_into(i, np.empty((4, 8), BF16))
+
+
+class PlainDataset(FakeMotionDataset):
+    """没有 motion_emb_shape：走原来的同步路径。"""
+
+    motion_emb_shape = property(lambda self: (_ for _ in ()).throw(AttributeError()))
+
+
+def identity(x):
+    return x
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+def test_prealloc_loader_equals_plain_loader(workers):
+    import openpi.training.data_loader as dl
+
+    def batches(dataset, num):
+        loader = dl.TorchDataLoader(dl.TransformedDataset(dataset, [identity]), 4, shuffle=True, num_batches=num, num_workers=workers,
+                                    seed=3, sharding=jax.sharding.SingleDeviceSharding(jax.devices()[0]),
+                                    prefetch_factor=1)
+        return loader, [jax.tree.map(np.asarray, b) for b in loader]
+
+    (fast, a), (slow, b) = batches(FakeMotionDataset(), 7), batches(PlainDataset(), 7)     # 跨两轮多
+    assert fast._prealloc and not slow._prealloc and len(a) == len(b) == 7
+    for x, y in zip(a, b):
+        assert x["motion_emb"].dtype == BF16 and x["motion_emb"].tobytes() == y["motion_emb"].tobytes()
+        assert x["x"].tobytes() == y["x"].tobytes() and x["none"] is None
+
+
+def test_prealloc_loader_stops_midway_and_reports_errors():
+    import threading
+
+    import openpi.training.data_loader as dl
+
+    class Broken(FakeMotionDataset):
+        def getitem_into(self, i, out):
+            raise RuntimeError("坏样本")
+
+    def loader(d):
+        return dl.TorchDataLoader(dl.TransformedDataset(d, [identity]), 4, sharding=jax.sharding.SingleDeviceSharding(jax.devices()[0]))
+
+    it = iter(loader(FakeMotionDataset()))
+    next(it)
+    it.close()
+    with pytest.raises(RuntimeError, match="坏样本"):
+        next(iter(loader(Broken())))
+    assert not [t for t in threading.enumerate() if t.name.startswith("motion-")]

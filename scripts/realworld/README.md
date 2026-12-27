@@ -110,3 +110,27 @@ $PY scripts/realworld/check_jia.py regress --batches 旧.json 新.json --bench <
 ```
 
 `--bench` 的两份 5 步记录由 `scripts/training/g0/bench_train_steps.py` 产出：旧代码用 `BENCH_SOURCE_ROOT` 指到旧检出，两次都设 `XLA_FLAGS="--xla_gpu_deterministic_ops=true --xla_gpu_autotune_level=0"`。
+
+## 6. 乙线命令
+
+抽取在 Wan 环境里跑（`$WANPY` 是它的 python，另需 `HF_HOME` 指到权重根下的 `cache/hf`、`HF_HUB_OFFLINE=1`、一张卡）；其余在主环境。集群作业里用 `build_gl.sh` 的 `wan`、`wanpack` 两个阶段。
+
+```
+$WANPY scripts/realworld/extract_wan.py --manifest $ROOT/manifest.json --h5-root $ROOT/h5 --out $ROOT/motion_wan/shard0 --shard-idx 0   # 片 1 同理；测速加 --max-episodes 2；残片挪走后整片重抽
+$PY scripts/realworld/pack_wan.py --manifest $ROOT/manifest.json --latents $ROOT/motion_wan/shard0 $ROOT/motion_wan/shard1 --out $ROOT/motion_wan/store   # PACK_WAN
+$PY scripts/realworld/check_yi.py table --manifest $ROOT/manifest.json --latents $ROOT/motion_wan/shard0 $ROOT/motion_wan/shard1 --table $ROOT/motion_wan/store --framesamp $ROOT/framesamp   # WAN_TABLE
+$PY scripts/realworld/check_yi.py views --root $ROOT --table $ROOT/motion_wan/store                                                  # MOTION_SOURCE
+```
+
+训练和甲共用入口，只换配置名；motion 表默认取 `$ROOT/motion_wan/store`，`MMEVLA_MOTION_STORE` 可改指。worker 和预取按主机内存给：
+
+```
+$PY scripts/realworld/train_jia.py --tier first-batch --config rw_yi_swap_e2e8 --data-root $ROOT --view swap --devices 2 --batch-size 8 --num-workers 2 --prefetch 1
+$PY scripts/realworld/train_jia.py --tier smoke --config rw_yi_swap_e2e8 --data-root $ROOT --view swap --run-name <名> --ckpt-root <存档根> --record-dir <记录目录> \
+    --devices 2 --batch-size 8 --steps 200 --warmup 20 --save-interval 100 --log-interval 1 --num-workers 2 --prefetch 1 --mem-fraction 0.95
+$PY scripts/realworld/check_yi.py smoke  --ckpt <存档目录>/199 --record-dir <记录目录>                                    # SMOKE200_YI，可见卡数要和训练时相同
+$PY scripts/realworld/check_yi.py online --root $ROOT --table $ROOT/motion_wan/store --ckpt <存档目录>/199               # ONLINE_OFFLINE_YI，Wan 编码进程的卡由 MMEVLA_MOTION_ONLINE_GPU 指定，权重根由 MMEVLA_V1_STORE 指定
+```
+
+在线使用时，演示段必须整段在第一批送给策略：演示窗按「演示段已全部到货」编码。
+内存碎片多的机器上（vail 实测过）numpy 的大页会让每次新分配 47 MB 花 1–3 秒，跑乙的核对和训练前设 `NUMPY_MADVISE_HUGEPAGE=0`。

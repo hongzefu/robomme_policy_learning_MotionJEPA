@@ -37,6 +37,7 @@ from mme_vla_suite.models.integration.history_observation import (
 import mme_vla_suite.training.config as _config
 import mme_vla_suite.training.dataloader as _data_loader
 from mme_vla_suite.models.config.utils import get_history_config
+from mme_vla_suite.models.representation import percep_mem as _percep_mem
 
 
 def init_logging():
@@ -144,6 +145,11 @@ def init_history_config(config: _config.TrainConfig, resolved_history_config=Non
                 "motion_table_sha256": mm.table_sha256,
                 "vae": mm.provenance.get("vae"), "encoder": mm.provenance.get("encoder"),
             })
+            if _percep_mem.is_e2e(mcfg):
+                # 表没有 encoder；策略内编码器的层数与参数量等模型建好后由 record_policy_encoder 补写
+                prov.update({"encoder_kind": _percep_mem.E2E_ENCODER_KIND, "readout": mcfg.readout,
+                             "table_kind": mm.provenance["table_kind"],
+                             "raw9_source_sha256": mm.provenance["raw9_source_sha256"], "policy_encoder": None})
     (ckpt_root / "motion_provenance.json").write_text(_json.dumps(prov, ensure_ascii=False, indent=1, default=str) + "\n")
 
 def record_realworld_source(config: _config.TrainConfig, data_config, num_samples: int):
@@ -157,6 +163,66 @@ def record_realworld_source(config: _config.TrainConfig, data_config, num_sample
               "num_train_steps": config.num_train_steps, "seed": config.seed}
     (config.checkpoint_dir / "realworld_source.json").write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n")
     logging.info("REALWORLD_SOURCE %s", json.dumps(record, ensure_ascii=False))
+
+
+def e2e_enabled(config) -> bool:
+    """本次训练是否带 E2E 编码器。为假时下面几个函数都不调用，训练步的计算图和记录与没有它们时相同。"""
+    mcfg = getattr(config.model.history_config, "motion", None)
+    return bool(mcfg is not None and mcfg.get("enabled", False) and _percep_mem.is_e2e(mcfg))
+
+
+def record_policy_encoder(config: _config.TrainConfig, params) -> None:
+    """按实际建出的模型数编码器的层数和参数量，核全部可训练，补写进 motion_provenance.json。"""
+    groups = _percep_mem.e2e_param_group_counts(params)
+    if _percep_mem.e2e_param_group_counts(params.filter(config.trainable_filter)) != groups:
+        raise ValueError("E2E 编码器有参数不在可训练集合里")
+    path = config.checkpoint_dir / "motion_provenance.json"
+    prov = json.loads(path.read_text())
+    prov["policy_encoder"] = {"init": "random", "trainable": True, "layers": sum(g.startswith("blocks/") for g in groups),
+                              "parameter_count": sum(groups.values()), "groups": groups, "spec_src": _percep_mem.E2E_SPEC_SRC}
+    path.write_text(json.dumps(prov, ensure_ascii=False, indent=1, default=str) + "\n")
+    logging.info("E2E_ENCODER layers=%d parameter_count=%d groups=%d", prov["policy_encoder"]["layers"],
+                 prov["policy_encoder"]["parameter_count"], len(groups))
+
+
+def _e2e_group_norms(state, prefix: str) -> dict:
+    """编码器子树按组求范数：输入投影、每个块、末层归一化、输出投影（8 层时共 11 组）。"""
+    tree = state["mem_encoder"][_percep_mem.E2E_ENCODER_ATTR]
+    parts = {name: tree[name] for name in tree if name != "blocks"}
+    parts.update({f"blocks/{name}": tree["blocks"][name] for name in tree["blocks"]})
+    return {f"{prefix}/{name}": optax.global_norm(part) for name, part in parts.items()}
+
+
+def fixed_actions(model_def, params, observation, mesh) -> np.ndarray:
+    """固定推理噪声（种子 0）下的动作；训练末步和核对脚本用同一个函数、同样的输入和切分。"""
+    with sharding.set_mesh(mesh):
+        actions = jax.jit(lambda p, o: nnx.merge(model_def, p).sample_actions(jax.random.key(0), o))(params, observation)
+    return np.asarray(jax.device_get(actions), np.float32)
+
+
+def tree_digests(params) -> dict[str, str]:
+    """逐叶 sha256（dtype、形状、字节）；键是用 / 连起来的参数路径。"""
+    import hashlib
+    pure = params.to_pure_dict() if hasattr(params, "to_pure_dict") else params
+    out = {}
+    for path, leaf in traverse_util.flatten_dict(pure).items():
+        if leaf is not None:
+            a = np.asarray(jax.device_get(leaf))
+            out["/".join(map(str, path))] = f"{a.dtype}:{a.shape}:" + hashlib.sha256(np.ascontiguousarray(a).tobytes()).hexdigest()
+    return out
+
+
+def record_saved_ema(train_state, observation, mesh, record_dir: pathlib.Path) -> None:
+    """末步存档的对照：送进存档的 EMA 权重逐叶摘要，和用它在固定输入（末批观测）上算出的动作。"""
+    record_dir.mkdir(parents=True, exist_ok=True)
+    actions = fixed_actions(train_state.model_def, train_state.ema_params, observation, mesh)
+    leaves = jax.tree_util.tree_flatten_with_path(observation)[0]
+    arrays = {jax.tree_util.keystr(p): np.asarray(jax.device_get(v)) for p, v in leaves}
+    # npz 存不了 bf16，按 uint16 存位模式
+    np.savez(record_dir / "ema_input.npz", **{k: v.view(np.uint16) if v.dtype == jnp.bfloat16 else v for k, v in arrays.items()})
+    np.save(record_dir / "ema_actions.npy", actions)
+    (record_dir / "ema_digests.json").write_text(json.dumps(tree_digests(train_state.ema_params), indent=1) + "\n")
+    print(f"EMA_RECORD dir={record_dir}", flush=True)
 
 
 def _load_weights_and_validate(
@@ -345,6 +411,10 @@ def train_step(
     }
     if config.model.use_history and hasattr(grads, "mem_encoder"):
         info["mem_enc_norm"] = optax.global_norm(grads.mem_encoder)
+    if e2e_enabled(config):
+        info.update(_e2e_group_norms(grads, "e2e_grad"))
+        # 训练权重这一步实际变了多少（更新量小于 f32 分辨率时是 0，和梯度非零是两回事）
+        info.update(_e2e_group_norms(jax.tree.map(jnp.subtract, new_params.filter(config.trainable_filter), params), "e2e_delta"))
 
     return new_state, info
 
@@ -436,7 +506,8 @@ def main(config: _config.TrainConfig):
         action_horizon=config.model.action_horizon,
         batch_size=config.batch_size,
         num_workers=config.num_workers,
-        seed=config.seed
+        seed=config.seed,
+        prefetch_factor=int(os.environ["TRAIN_PREFETCH_FACTOR"]) if os.environ.get("TRAIN_PREFETCH_FACTOR") else None,
     )
     if getattr(data_config, "realworld_view", None) is not None:
         record_realworld_source(config, data_config, data_loader._total_samples)
@@ -464,6 +535,9 @@ def main(config: _config.TrainConfig):
     logging.info(
         f"Initialized train state:\n{training_utils.array_tree_to_info(train_state.params.filter(nnx.All(nnx.Param)))}"
     )
+
+    if e2e_enabled(config):
+        record_policy_encoder(config, train_state.params)
 
     ptrain_step = jax.jit(
         functools.partial(train_step, config),
@@ -524,6 +598,8 @@ def main(config: _config.TrainConfig):
                         _checkpoints.save_state(checkpoint_manager, train_state, data_loader, step)
                         if final_record_handle is not None and step == config.num_train_steps - 1:
                             final_record.finish(final_record_handle, train_state, infos, step)
+                        if step == config.num_train_steps - 1 and os.environ.get("TRAIN_EMA_RECORD_DIR"):
+                            record_saved_ema(train_state, batch[0], mesh, pathlib.Path(os.environ["TRAIN_EMA_RECORD_DIR"]))
     finally:
         if timing:
             timing.close()
