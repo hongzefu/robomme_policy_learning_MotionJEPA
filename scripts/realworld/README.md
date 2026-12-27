@@ -54,3 +54,59 @@
 - `rows` 按列存，四列等长：`sample_id`（原始样本号 = `source/data/{sample_id}.pkl`）、`episode`（`global_episode_idx`）、`exec_step`（执行段内帧号，从 0 起）、`swap_from`（换图来源的演示段帧号，不换为 -1）。
 - 整条帧号 = `exec_start_idx + exec_step`。motion 窗口始终用 `episode` 和整条帧号查，与 `swap_from` 无关。
 - 演示段的替换图从视图文件同目录的 `demo9/` 读。
+
+## 5. 命令
+
+下面用 `$RAW` 表示 `collect200/`，`$ROOT` 表示数据根，`$PY` 表示主环境的 python（`PYTHONPATH` 指到本检出的 `src`，`OPENPI_DATA_HOME` 指到权重根下的 `models/`）。都在代码检出根目录跑。
+
+建库（`--scale` 取 `1`、`4`、`all`；同一次建库从抽特征到打包之间不要换提交，收尾核对会比对两片的提交号）：
+
+```
+$PY scripts/realworld/data_jia.py inventory --raw-root $RAW --scale 4
+$PY scripts/realworld/data_jia.py convert   --raw-root $RAW --root $ROOT --scale 4 --shard-idx 0 --num-shards 2 --workers 3   # 片 1 同理；续跑加 --resume
+$PY scripts/realworld/data_jia.py manifest  --raw-root $RAW --root $ROOT --scale 4
+$PY scripts/dataset/build_shard.py --manifest $ROOT/manifest.json --raw_dir $ROOT/h5 --out $ROOT/shard0 --shard_idx 0 --num_shards 2 --require_empty_output   # 片 1 同理；续跑把末项换成 --resume
+$PY scripts/realworld/data_jia.py merge     --root $ROOT
+$PY scripts/dataset/finalize_checks.py check --manifest $ROOT/manifest.json --out $ROOT/source --raw_dir $ROOT/h5 --spot_check 256
+$PY scripts/dataset/pack_framesamp_store.py pack   --layout framesamp-8x8-v1 --source $ROOT/source --manifest $ROOT/manifest.json --out $ROOT/framesamp --procs 8
+$PY scripts/dataset/pack_framesamp_store.py verify --store $ROOT/framesamp --procs 8 --resume
+$PY scripts/realworld/data_jia.py norm      --root $ROOT
+```
+
+集群作业里用 `bash scripts/realworld/build_gl.sh <阶段> <片号> <提交号>`，阶段见脚本开头。
+
+核对（每条打印一行判定，不过则非零退出）：
+
+```
+$PY scripts/realworld/check_jia.py raw       --root $ROOT --raw-root $RAW                 # RAW_ALIGNMENT
+$PY scripts/realworld/check_jia.py holdout   --root $ROOT --raw-root $RAW --schedule-dir <本仓库>/docs/collect/schedule200j   # HOLDOUT
+$PY scripts/realworld/check_jia.py views     --root $ROOT --byte-samples 512              # VIEW_DIFF
+$PY scripts/realworld/check_jia.py store     --root $ROOT                                 # STORE_VERIFY
+$PY scripts/realworld/check_jia.py norm      --root $ROOT --raw-root $RAW                 # NORM
+$PY scripts/realworld/check_jia.py src2batch --root $ROOT --raw-root $RAW                 # SRC2BATCH
+$PY scripts/realworld/check_leak.py          --root $ROOT                                 # LEAK_RECHECK，全量才有判定；试跑加 --dry-run --perm 19
+```
+
+训练：
+
+```
+$PY scripts/realworld/train_jia.py --tier first-batch --data-root $ROOT --view swap --devices 8 --batch-size 128 --num-workers 2   # READ_BATCH
+$PY scripts/realworld/train_jia.py --tier smoke  --data-root $ROOT --view swap --run-name <名> --ckpt-root <存档根> --record-dir <记录目录> \
+    --devices 2 --batch-size 8 --steps 200 --save-interval 100 --log-interval 1 --num-workers 2 --mem-fraction 0.95
+$PY scripts/realworld/train_jia.py --tier formal --data-root $ROOT --view orig --run-name rw-jia-orig-b128-30k --ckpt-root <存档根> \
+    --devices 4 --batch-size 128 --steps 30001 --warmup 5000 --save-interval 5000 --num-workers 8 --mem-fraction 0.95
+```
+
+存档落在 `<存档根>/<配置名>/<运行名>/<步号>/`；同目录 `realworld_source.json` 记视图、样本数、统计摘要。
+
+短测之后和新旧链路：
+
+```
+$PY scripts/realworld/check_jia.py smoke  --root $ROOT --ckpt <存档目录>/199 --record-dir <记录目录> --base-params $OPENPI_DATA_HOME/openpi-assets/checkpoints/pi05_base/params   # SMOKE200_JIA
+$PY scripts/realworld/check_jia.py online --root $ROOT --raw-root $RAW --ckpt <存档目录>/199                          # ONLINE_OFFLINE_JIA
+PYTHONPATH=<代码目录>/src $PY scripts/realworld/check_jia.py sim-batches --code-root <代码目录> --sim-store <仿真库>/framesamp \
+    --norm-assets <含 robomme/norm_stats.json 的目录> --history perceptual-framesamp-modul.yaml --out <新旧各一份>.json
+$PY scripts/realworld/check_jia.py regress --batches 旧.json 新.json --bench <旧记录目录> <新记录目录>              # REGRESS_JIA；不给 --bench 只判轻量那一半
+```
+
+`--bench` 的两份 5 步记录由 `scripts/training/g0/bench_train_steps.py` 产出：旧代码用 `BENCH_SOURCE_ROOT` 指到旧检出，两次都设 `XLA_FLAGS="--xla_gpu_deterministic_ops=true --xla_gpu_autotune_level=0"`。

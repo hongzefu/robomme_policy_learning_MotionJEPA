@@ -279,6 +279,7 @@ def cmd_norm(args) -> None:
 
 def cmd_src2batch(args) -> None:
     """SRC2BATCH：模型实际收到的图像、增量、指令、记忆，和原始视频、steps.h5 逐项对上；再连续回放三块。"""
+    import h5py
     import openpi.transforms as T
     from openpi_client import image_tools
     from mme_vla_suite.training.config import PaligemmaTokenizer
@@ -312,9 +313,7 @@ def cmd_src2batch(args) -> None:
         for seg, want in (("demo", {k for k in steps if k <= 8}), ("exec", set(steps))):
             for cam, _ in CAMS:
                 frames[seg, cam] = decode(args.raw_root / e["source_dir"] / f"{seg}_{cam}.mkv", want)[1]
-        goal = (args.root / "h5" / e["h5_file"])
-        import h5py
-        with h5py.File(goal, "r") as f:
+        with h5py.File(args.root / "h5" / e["h5_file"], "r") as f:
             prompt = f["episode_0/setup/task_goal"][0].decode()
         tokens = tokenizer.tokenize(prompt)[0]
         for name in sets:
@@ -343,7 +342,7 @@ def cmd_src2batch(args) -> None:
                 if np.any(item["actions"][0, :7] != item["state"][:7]):
                     errors.append(f"{tag} 第 1 个增量不是 0")
                 got = np.asarray(batch["tokenized_prompt"])
-                if not np.array_equal(got, tokens[:len(got)]) or item["prompt"] != prompt:
+                if len(got) > 200 or not np.array_equal(got, tokens[:len(got)]) or np.any(tokens[len(got):]) or item["prompt"] != prompt:
                     errors.append(f"{tag} 指令不对")
                 t = es + k
                 picks = list(range(t + 1)) if t < 8 else np.linspace(0, t, 8, dtype=np.int32).tolist()
