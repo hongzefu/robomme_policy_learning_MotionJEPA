@@ -37,7 +37,7 @@ setup() {                             # setup <集群> <档位> <键> <提交号
   WORKERS=${RW_WORKERS:-$WORKERS}
   case $SITE in
     gl) base=/nfs/turbo/coe-chaijy-unreplicated/hongzefu/motionmem-data-collect ;;
-    delta) base=/work/hdd/bkev/hfu5 ;;
+    delta) base=/work/nvme/bkev/hfu5 ;;
   esac
   [ "$2" = smoke ] && RW_DATA=${RW_DATA:-$base/rw_v1_4ep}     # 短训用 4 条小库
   local code=$base/rw_env/policy_learning
