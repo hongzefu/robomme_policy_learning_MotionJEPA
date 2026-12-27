@@ -87,6 +87,7 @@ def _create_framesamp_dataset(dataset_path, data_config, history_config, action_
         manifest_path=os.environ.get("MMEVLA_FRAMESAMP_MANIFEST") or None,
         verify_level=os.environ.get("MMEVLA_FRAMESAMP_VERIFY", "") or "fast",
         motion_root=motion_root,
+        view_path=getattr(data_config, "realworld_view", None),   # 只有真机数据配置有这个字段
     )
 
 

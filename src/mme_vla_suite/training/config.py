@@ -340,6 +340,25 @@ class RoboMMEDataConfig(DataConfigFactory):
         )
 
 
+@dataclasses.dataclass(frozen=True)
+class RealworldDataConfig(DataConfig):
+    """真机数据配置：比仿真多一项训练视图（``view_{orig,swap}.json`` 的路径）。"""
+
+    realworld_view: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class RealworldDataConfigFactory(RoboMMEDataConfig):
+    """相机键、8 维状态与动作、前 7 维转增量都和 RoboMME 相同；状态填的是当前下发的指令，
+    所以增量的基准是指令而不是实测角。统计和视图的路径由真机训练入口指定。"""
+
+    view_path: str | None = None
+
+    @override
+    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
+        base = super().create(assets_dirs, model_config)
+        values = {f.name: getattr(base, f.name) for f in dataclasses.fields(DataConfig)}
+        return RealworldDataConfig(**values, realworld_view=self.view_path)
 
 
 ####################### RoboMME #######################
@@ -608,6 +627,42 @@ _CONFIGS = [
         num_workers=16,
         ema_decay=0.999,
         fsdp_devices=8,
+    ),
+    # 真机：由 80k 条目派生，只换数据配置和步数。步数、批、卡数、统计路径由 scripts/realworld/train_jia.py 给定。
+    TrainConfig(
+        name="mme_vla_suite_rw_jia",
+        model=history_pi0.HistoryPi0Config(
+            pi05=True,
+            action_horizon=20,
+            use_history=True,
+            history_config=None,
+            discrete_state_input=False,
+        ),
+        data=RealworldDataConfigFactory(
+            repo_id="realworld",
+            assets=AssetsConfig(asset_id="realworld"),
+            base_config=DataConfig(prompt_from_task=True),
+        ),
+        batch_size=128,
+        lr_schedule=_optimizer.CosineDecaySchedule(
+            warmup_steps=5_000,
+            peak_lr=5e-5,
+            decay_steps=80_000,
+            decay_lr=5e-5,
+        ),
+        optimizer=_optimizer.AdamW(clip_gradient_norm=1.0),
+        freeze_filter=history_pi0.HistoryPi0Config().get_freeze_filter(),
+        weight_loader=weight_loaders.CheckpointWeightLoader(
+            os.path.join(OPENPI_DATA_HOME, "openpi-assets/checkpoints/pi05_base/params"),
+        ),
+        num_train_steps=30_001,
+        save_interval=5_000,
+        keep_period=5_000,
+        project_name="realworld-v1",
+        num_workers=8,
+        ema_decay=0.999,
+        fsdp_devices=8,
+        wandb_enabled=False,
     ),
 ]
 
