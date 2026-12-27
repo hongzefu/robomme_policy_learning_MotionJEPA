@@ -27,7 +27,7 @@ case "$RW_SITE" in
     RW_DATA=${RW_DATA:-$_rw_base/rw_v1} RW_CKPT=$_rw_base/rw_checkpoints
     RW_CACHE=$_rw_base/rw_env/cache RW_RAW=$_rw_turbo/collect200 ;;
   delta)
-    _rw_host='delta|^gpu[a-z][0-9]+|^dt-' _rw_base=/work/hdd/bkev/hfu5
+    _rw_host='delta|^gpu[a-z][0-9]+|^dt-' _rw_base=/work/nvme/bkev/hfu5
     _rw_code=$_rw_base/rw_env/policy_learning
     RW_VENV=${RW_VENV:-$_rw_code/.venv}
     RW_ASSETS=$_rw_base/rw_env/v1-store
