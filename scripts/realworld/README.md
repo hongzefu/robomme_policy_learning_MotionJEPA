@@ -110,3 +110,22 @@ $PY scripts/realworld/check_jia.py regress --batches 旧.json 新.json --bench <
 ```
 
 `--bench` 的两份 5 步记录由 `scripts/training/g0/bench_train_steps.py` 产出：旧代码用 `BENCH_SOURCE_ROOT` 指到旧检出，两次都设 `XLA_FLAGS="--xla_gpu_deterministic_ops=true --xla_gpu_autotune_level=0"`。
+
+## 6. 启动脚本 `run.sh`
+
+只把 `run.sh` 复制到控制目录 `<CTRL>`（Turbo `train_logs/rw-A-both/`、Delta `delta_jobs/rw-A-both/`），从那里起；环境脚本取自代码检出。
+
+```
+bash <CTRL>/run.sh <gl|delta> first-batch <orig|swap|yi> <提交号>        # READ_BATCH：批 128、2 个 worker
+bash <CTRL>/run.sh <gl|delta> smoke       <swap|yi>      <提交号>        # PAIR_SMOKE：2 卡、总批 8；默认读 4 条小库 rw_v1_4ep/，用 RW_DATA 改
+bash <CTRL>/run.sh gl         formal      <orig|swap|yi> <提交号> [-r2]  # HEAD_SMOKE 过了接正式段
+bash <CTRL>/run.sh                                                       # Delta 作业脚本这样调用：按顺序清单逐段跑正式档
+```
+
+控制目录里的文件：
+
+- `sequence.txt`：顺序清单，每行 `训练键 [-r2]`，`#` 开头的行不算。`swap` 必须排在 `yi` 前面。
+- `READY.orig`、`READY.swap`、`READY.yi`：各段的就绪标记，内容是这一段的提交号（一行）。正式档都要有；命令行给的提交号须和它一字不差。没有后缀的 `READY` 归 Delta 的 `queue_train.sbatch` 看，最后放。
+- `logs/<时间-作业号>/`：每个子进程一份日志；`records/<运行名>/`：逐步指标。
+
+决策都打印成 `DECISION …` 行。退出码：0 全部完成，1 有一段失败、没就绪或被跳过，2 参数或清单不合规，3 单段调用时没就绪。
