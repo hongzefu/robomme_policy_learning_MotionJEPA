@@ -146,6 +146,19 @@ def init_history_config(config: _config.TrainConfig, resolved_history_config=Non
             })
     (ckpt_root / "motion_provenance.json").write_text(_json.dumps(prov, ensure_ascii=False, indent=1, default=str) + "\n")
 
+def record_realworld_source(config: _config.TrainConfig, data_config, num_samples: int):
+    """真机训练的来源记录：写进存档目录和日志。"""
+    from mme_vla_suite.training.realworld_view import norm_stats_sha256
+    view = json.loads(pathlib.Path(data_config.realworld_view).read_text())
+    record = {"view": view["name"], "view_path": str(data_config.realworld_view), "view_sha256": view["sha256"],
+              "manifest_sha256": view["manifest_sha256"], "episodes": len(view["train_episodes"]),
+              "samples": num_samples, "norm_stats_sha256": norm_stats_sha256(data_config.norm_stats),
+              "batch_size": config.batch_size, "devices": jax.device_count(),
+              "num_train_steps": config.num_train_steps, "seed": config.seed}
+    (config.checkpoint_dir / "realworld_source.json").write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n")
+    logging.info("REALWORLD_SOURCE %s", json.dumps(record, ensure_ascii=False))
+
+
 def _load_weights_and_validate(
     loader: _weight_loaders.WeightLoader, params_shape: at.Params
 ) -> at.Params:
@@ -425,6 +438,8 @@ def main(config: _config.TrainConfig):
         num_workers=config.num_workers,
         seed=config.seed
     )
+    if getattr(data_config, "realworld_view", None) is not None:
+        record_realworld_source(config, data_config, data_loader._total_samples)
     data_iter = iter(data_loader)
     batch = next(data_iter)
     logging.info(
