@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """乙模型真机评估 HTTP 服务，仅监听 127.0.0.1。
 
-启动时用留出录像 RW043 的前三批预热，再开始监听。每局先 POST /reset，
-JSON 传 episode_id。随后 POST /infer，NPZ 传 episode_id、exec_start_idx、
-A、W、state、prompt。A、W 由调用方按训练的 crop_resize_256 预处理。
-首批含全部演示帧及首个执行帧，后续每批只含 16 个新执行帧。
+启动时用留出录像 RW043 的演示与前三批执行帧预热。每局先 POST /reset，
+JSON 传 episode_id。POST /prime 传完整演示，POST /infer 首批传一个执行帧，
+后续每批传 16 个新执行帧。两条路径的 NPZ 均传 episode_id、exec_start_idx、
+A、W、state、prompt，图像由调用方按训练的 crop_resize_256 预处理。
+离线对拍也可把完整演示与首个执行帧合在首次 /infer 请求里。
 """
 
 from __future__ import annotations
@@ -65,12 +66,31 @@ class YiService:
         self.policy = policy
         self.episode_id: str | None = None
         self.exec_start: int | None = None
+        self.awaiting_first_exec = False
 
     def reset(self, episode_id: str | None) -> None:
         self.episode_id = None
         self.policy.reset()
         self.exec_start = None
+        self.awaiting_first_exec = False
         self.episode_id = episode_id
+
+    def _add_buffer(self, images: np.ndarray, states: np.ndarray, exec_start: int) -> None:
+        # 入库或推理若中途失败，下一次请求必须先重置，避免接在部分写入的记忆后。
+        self.episode_id = None
+        self.policy.add_buffer({"images": images[:, None], "state": states, "exec_start_idx": exec_start})
+
+    def prime(self, batch, started: float) -> dict:
+        episode_id, exec_start, images, _, states, _ = batch
+        if episode_id != self.episode_id or self.exec_start is not None:
+            raise EpisodeConflict("仅可在对应局 reset 后、首次执行前预编码一次")
+        if exec_start <= 0 or len(images) != exec_start:
+            raise ValueError("预编码批须恰好包含 exec_start_idx 个演示帧")
+        self._add_buffer(images, states, exec_start)
+        self.exec_start = exec_start
+        self.awaiting_first_exec = True
+        self.episode_id = episode_id
+        return {"ok": True, "total_time_ms": (time.perf_counter() - started) * 1000}
 
     def infer(self, batch, started: float) -> dict:
         episode_id, exec_start, images, wrist, states, prompt = batch
@@ -80,13 +100,12 @@ class YiService:
             if exec_start <= 0 or len(images) != exec_start + 1:
                 raise ValueError("首批须包含完整演示和一个执行帧")
         else:
-            if exec_start not in (0, self.exec_start) or len(images) != CHUNK_SIZE:
-                raise ValueError("后续批须沿用原演示边界并传入 16 个新执行帧")
+            count = 1 if self.awaiting_first_exec else CHUNK_SIZE
+            if exec_start not in (0, self.exec_start) or len(images) != count:
+                raise ValueError(f"本批须沿用原演示边界并传入 {count} 个新执行帧")
             exec_start = self.exec_start
 
-        # 入库或推理若中途失败，下一次请求必须先重置，避免接在部分写入的记忆后。
-        self.episode_id = None
-        self.policy.add_buffer({"images": images[:, None], "state": states, "exec_start_idx": exec_start})
+        self._add_buffer(images, states, exec_start)
         output = self.policy.infer({
             "observation/image": images[-1],
             "observation/wrist_image": wrist,
@@ -99,6 +118,7 @@ class YiService:
         if actions.shape != ACTION_SHAPE or not np.isfinite(actions).all() or not np.isfinite(infer_time_ms):
             raise RuntimeError("策略返回的动作或耗时无效")
         self.exec_start = exec_start
+        self.awaiting_first_exec = False
         self.episode_id = episode_id
         return {"actions": actions.tolist(), "infer_time_ms": infer_time_ms,
                 "total_time_ms": (time.perf_counter() - started) * 1000}
@@ -122,7 +142,11 @@ def warm_up(service: YiService, root: Path) -> None:
     print(f"YI_WARMUP=START episode={episode_id} demo_frames={exec_start}", flush=True)
     data = episode_frames(SimpleNamespace(root=root), {**episode, "num_timesteps": stop})
     service.reset(episode_id)
-    first = 0
+    demo = (episode_id, exec_start, data["A"][:exec_start], data["A"][exec_start - 1],
+            data["state"][:exec_start], data["prompt"])
+    primed = service.prime(demo, time.perf_counter())
+    print(f"YI_WARMUP=PRIME frames={exec_start} total_time_ms={primed['total_time_ms']:.1f}", flush=True)
+    first = exec_start
     for offset in offsets:
         last = exec_start + offset
         frames = slice(first, last + 1)
@@ -159,7 +183,7 @@ class YiHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         started = time.perf_counter()
-        if self.path not in ("/reset", "/infer"):
+        if self.path not in ("/reset", "/prime", "/infer"):
             self.reply(HTTPStatus.NOT_FOUND, {"error": "未知路径"})
             return
         service = self.server.service
@@ -175,6 +199,8 @@ class YiHandler(BaseHTTPRequestHandler):
                     raise ValueError("episode_id 须为非空字符串")
                 service.reset(episode_id)
                 response = {"ok": True, "episode_id": episode_id}
+            elif self.path == "/prime":
+                response = service.prime(decode_batch(body), started)
             else:
                 response = service.infer(decode_batch(body), started)
         except EpisodeConflict as exc:
