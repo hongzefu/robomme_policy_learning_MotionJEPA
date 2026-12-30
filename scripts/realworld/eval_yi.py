@@ -113,7 +113,7 @@ def evaluate_episode(root, episode, split, step, args, ds, transformed, unnormal
             raise ValueError(f"RW{rw_id} 起点 {k} 的源动作与 H5 不符")
         state = np.asarray(raw["state"]).copy()
         item = transformed._transform(raw)
-        label = np.asarray(item["actions"])
+        label = np.asarray(item["actions"], dtype=np.float32)
         batch = jax.tree.map(lambda x: None if x is None else jnp.asarray(x)[None], item,
                              is_leaf=lambda x: x is None)
         obs = HistAugObservation.from_dict(batch)
