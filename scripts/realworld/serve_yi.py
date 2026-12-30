@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """乙模型真机评估 HTTP 服务，仅监听 127.0.0.1。
 
-GET /health 表示存档已加载，首次推理仍需预热。每局先 POST /reset，
+启动时用留出录像 RW043 的前三批预热，再开始监听。每局先 POST /reset，
 JSON 传 episode_id。随后 POST /infer，NPZ 传 episode_id、exec_start_idx、
 A、W、state、prompt。A、W 由调用方按训练的 crop_resize_256 预处理。
 首批含全部演示帧及首个执行帧，后续每批只含 16 个新执行帧。
@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import signal
 import time
+from types import SimpleNamespace
 from zipfile import BadZipFile
 
 import numpy as np
@@ -28,6 +29,8 @@ CONFIG = "rw_yi_swap_e2e8"
 IMAGE_SHAPE = (256, 256, 3)
 CHUNK_SIZE = 16
 ACTION_SHAPE = (20, 8)
+WARMUP_RW_ID = 43
+WARMUP_BATCHES = 3
 
 
 def decode_batch(body: bytes) -> tuple[str, int, np.ndarray, np.ndarray, np.ndarray, str]:
@@ -63,7 +66,7 @@ class YiService:
         self.episode_id: str | None = None
         self.exec_start: int | None = None
 
-    def reset(self, episode_id: str) -> None:
+    def reset(self, episode_id: str | None) -> None:
         self.episode_id = None
         self.policy.reset()
         self.exec_start = None
@@ -99,6 +102,37 @@ class YiService:
         self.episode_id = episode_id
         return {"actions": actions.tolist(), "infer_time_ms": infer_time_ms,
                 "total_time_ms": (time.perf_counter() - started) * 1000}
+
+
+def warm_up(service: YiService, root: Path) -> None:
+    from check_jia import episode_frames
+    from mme_vla_suite.datastore.manifest import load_manifest
+
+    manifest = load_manifest(root / "manifest.json")
+    episode = next((row for row in manifest["episodes"] if row["rw_id"] == WARMUP_RW_ID and row["holdout"]), None)
+    if episode is None:
+        raise ValueError(f"{root} 的清单中缺少留出录像 RW{WARMUP_RW_ID:03d}")
+    exec_start = episode["exec_start_idx"]
+    offsets = range(0, WARMUP_BATCHES * CHUNK_SIZE, CHUNK_SIZE)
+    stop = exec_start + offsets[-1] + 1
+    if episode["num_timesteps"] < stop:
+        raise ValueError("预热录像缺少第三批执行帧")
+
+    episode_id = f"warmup-RW{WARMUP_RW_ID:03d}"
+    print(f"YI_WARMUP=START episode={episode_id} demo_frames={exec_start}", flush=True)
+    data = episode_frames(SimpleNamespace(root=root), {**episode, "num_timesteps": stop})
+    service.reset(episode_id)
+    first = 0
+    for offset in offsets:
+        last = exec_start + offset
+        frames = slice(first, last + 1)
+        batch = (episode_id, exec_start, data["A"][frames], data["W"][last], data["state"][frames], data["prompt"])
+        output = service.infer(batch, time.perf_counter())
+        print(f"YI_WARMUP=BATCH offset={offset} frames={last + 1 - first} "
+              f"total_time_ms={output['total_time_ms']:.1f}", flush=True)
+        first = last + 1
+    service.reset(None)
+    print(f"YI_WARMUP=PASS episode={episode_id} batches={len(offsets)}", flush=True)
 
 
 class YiHTTPServer(HTTPServer):
@@ -161,9 +195,11 @@ def stop_server(_signum, _frame) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ckpt", type=Path, required=True, help="乙模型的 25000 步存档目录")
+    parser.add_argument("--warmup-root", type=Path, required=True, help="包含留出录像 RW043 的 rw_v1 数据根")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     checkpoint = args.ckpt.expanduser().resolve()
+    warmup_root = args.warmup_root.expanduser().resolve()
     os.chdir(Path(__file__).resolve().parents[2])
 
     from mme_vla_suite.policies.policy_config import create_trained_policy
@@ -172,7 +208,9 @@ def main() -> int:
     policy = create_trained_policy(get_config(CONFIG), checkpoint)
     signal.signal(signal.SIGTERM, stop_server)
     try:
-        with YiHTTPServer(args.port, YiService(policy)) as server:
+        service = YiService(policy)
+        warm_up(service, warmup_root)
+        with YiHTTPServer(args.port, service) as server:
             print(f"YI_SERVE=READY host=127.0.0.1 port={server.server_port} checkpoint={checkpoint}", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
