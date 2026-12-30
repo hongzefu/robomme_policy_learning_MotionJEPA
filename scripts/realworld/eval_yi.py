@@ -187,7 +187,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=pathlib.Path, required=True)
     parser.add_argument("--ckpt", type=pathlib.Path, required=True)
-    parser.add_argument("--steps", type=int, required=True, choices=(25000, 30000))
+    parser.add_argument("--steps", type=int, required=True, choices=(5000, 25000, 30000))
     parser.add_argument("--smoke-id", type=int, choices=(25,))
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--batch", type=int, default=1, choices=(1,))

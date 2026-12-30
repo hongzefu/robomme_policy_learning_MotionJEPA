@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 RUNS = ((25000, "run25"), (30000, "run30"))
+RUN5 = (5000, "run5")
 SPLITS = ("val", "train")
 STRIDE = 16
 HORIZON = 20
@@ -114,10 +115,10 @@ def recompute_episode(path, step, split, rw_id, n, chunks):
     return result
 
 
-def load_episodes(root):
+def load_episodes(root, runs):
     episodes = {}
     chunk_count = 0
-    for step, run in RUNS:
+    for step, run in runs:
         path = root / run / str(step)
         logged_episodes = read_keyed_csv(path / "episodes.csv", ("step", "split", "rw_id"))
         chunks = read_keyed_csv(path / "chunks.csv", ("step", "split", "rw_id", "start"))
@@ -140,9 +141,9 @@ def load_episodes(root):
     return episodes, chunk_count
 
 
-def summarize(episodes):
+def summarize(episodes, runs):
     results = []
-    for step, _ in RUNS:
+    for step, _ in runs:
         for split in SPLITS:
             rows = [episodes[step, split, group] for group in GROUPS]
             result = dict(step=step, split=split, episodes=len(rows))
@@ -154,7 +155,7 @@ def summarize(episodes):
     return results
 
 
-def summarize_lights(episodes):
+def summarize_lights(episodes, runs):
     results = []
     for group in GROUPS:
         val = episodes[25000, "val", group]
@@ -162,10 +163,14 @@ def summarize_lights(episodes):
         result = dict(light_group=group, val_rw_id=val["rw_id"], train_rw_id=train["rw_id"],
                       target=val["target"], count=val["count"])
         for split in SPLITS:
-            for step, _ in RUNS:
+            for step, _ in runs:
                 result[f"{split}_action_mse_{step}"] = episodes[step, split, group]["action_mse"]
             result[f"{split}_mse_improvement"] = (result[f"{split}_action_mse_25000"]
                                                    - result[f"{split}_action_mse_30000"])
+            if RUN5 in runs:
+                initial = result[f"{split}_action_mse_5000"]
+                for step in (25000, 30000):
+                    result[f"{split}_mse_improvement_5000_to_{step}"] = initial - result[f"{split}_action_mse_{step}"]
         results.append(result)
     return results
 
@@ -177,9 +182,9 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def plot_curve(plt, out, summary):
+def plot_curve(plt, out, summary, runs):
     means = {(row["split"], row["step"]): row["action_mse"] for row in summary}
-    steps = [step for step, _ in RUNS]
+    steps = [step for step, _ in runs]
     fig, ax = plt.subplots(figsize=(7, 4))
     for split, label, color, offset in (
         ("val", "Held-out validation", "#087f78", 9),
@@ -190,7 +195,7 @@ def plot_curve(plt, out, summary):
         for step, value in zip(steps, values, strict=True):
             ax.annotate(f"{value:.5g}", (step, value), xytext=(0, offset),
                         textcoords="offset points", ha="center", color=color)
-    ax.set_xticks(steps, ["25K", "30K"])
+    ax.set_xticks(steps, [f"{step // 1000}K" for step in steps])
     ax.set_ylabel("Normalized action MSE")
     ax.set_xlabel("Checkpoint")
     ax.margins(x=.18, y=.25)
@@ -200,11 +205,11 @@ def plot_curve(plt, out, summary):
     plt.close(fig)
 
 
-def plot_lights(plt, out, lights):
-    matrix = [[row[f"val_action_mse_{step}"] for step, _ in RUNS] for row in lights]
+def plot_lights(plt, out, lights, runs):
+    matrix = [[row[f"val_action_mse_{step}"] for step, _ in runs] for row in lights]
     fig, ax = plt.subplots(figsize=(5.5, 7))
     image = ax.imshow(matrix, cmap="viridis", interpolation="nearest", aspect="auto")
-    ax.set_xticks([0, 1], ["25K", "30K"])
+    ax.set_xticks(range(len(runs)), [f"{step // 1000}K" for step, _ in runs])
     ax.set_yticks(range(len(lights)), [f"{r['light_group']} · #{r['val_rw_id']}" for r in lights])
     ax.set_ylabel("Light group · held-out recording")
     for y, row in enumerate(matrix):
@@ -221,9 +226,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--include-5k", action="store_true")
     args = parser.parse_args()
-    episodes, chunk_count = load_episodes(args.input)
-    summary, lights = summarize(episodes), summarize_lights(episodes)
+    runs = (RUN5, *RUNS) if args.include_5k else RUNS
+    episodes, chunk_count = load_episodes(args.input, runs)
+    summary, lights = summarize(episodes, runs), summarize_lights(episodes, runs)
 
     import matplotlib
     matplotlib.use("Agg")
@@ -232,8 +239,8 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     write_csv(args.out / "summary.csv", summary)
     write_csv(args.out / "lights.csv", lights)
-    plot_curve(plt, args.out, summary)
-    plot_lights(plt, args.out, lights)
+    plot_curve(plt, args.out, summary, runs)
+    plot_lights(plt, args.out, lights, runs)
     print(f"REPORT=PASS rows={len(episodes)} chunks={chunk_count}", flush=True)
 
 
