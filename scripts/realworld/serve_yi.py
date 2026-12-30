@@ -165,12 +165,8 @@ def warm_up(service: YiService, root: Path) -> None:
 
 def replay_check(service: YiService, root: Path) -> bool:
     """用同一采样噪声比较在线记忆和留出样本的持久化离线记忆。"""
-    import jax
-    import jax.numpy as jnp
-
     import check_jia
     from mme_vla_suite.datastore.manifest import load_manifest
-    from mme_vla_suite.models.integration.history_observation import HistAugObservation
 
     manifest = load_manifest(root / "manifest.json")
     episode = next((row for row in manifest["episodes"] if row["rw_id"] == WARMUP_RW_ID and row["holdout"]), None)
@@ -192,6 +188,20 @@ def replay_check(service: YiService, root: Path) -> bool:
         exact_keys += check_yi.MOTION_KEYS
     # 与 replay_yi43 相同，原视图排除了留出条，评估按原样本号直接读库。
     offline._view = None
+    try:
+        return replay_episode(service, episode, data, offsets, offline, exact_keys)
+    finally:
+        offline.close()
+
+
+def replay_episode(service: YiService, episode, data, offsets, offline, exact_keys) -> bool:
+    import jax
+    import jax.numpy as jnp
+
+    from check_jia import observe
+    from mme_vla_suite.models.integration.history_observation import HistAugObservation
+
+    edge = episode["exec_start_idx"]
     keys = (*exact_keys, "static_state_emb", "static_image_emb")
 
     episode_id = f"replay-RW{WARMUP_RW_ID:03d}"
@@ -214,19 +224,22 @@ def replay_check(service: YiService, root: Path) -> bool:
                       or not np.array_equal(history[key], disk[key])]
         state_error = float(np.abs(history["static_state_emb"] - disk["static_state_emb"]).max())
         disk_image = np.asarray(disk["static_image_emb"], dtype=np.float64)
-        image_error = float(np.linalg.norm(history["static_image_emb"].astype(np.float64) - disk_image)
-                            / np.linalg.norm(disk_image))
+        image_norm = float(np.linalg.norm(disk_image))
+        image_delta = float(np.linalg.norm(np.asarray(history["static_image_emb"], dtype=np.float64) - disk_image))
+        image_error = image_delta / image_norm if image_norm > 0 else float("inf")
         inputs = policy._input_transform({
-            "observation/image": disk["image"], "observation/wrist_image": disk["wrist_image"],
-            "observation/state": disk["state"], "prompt": disk["prompt"], **{key: disk[key] for key in keys},
+            **observe(data, t), **{key: disk[key] for key in keys},
         })
         observation = HistAugObservation.from_dict(jax.tree.map(lambda x: jnp.asarray(x)[None], inputs))
         sampled = policy._sample_actions(sample_rng, observation, **policy._sample_kwargs)
         reference = policy._output_transform({"state": np.asarray(observation.state[0]),
                                               "actions": np.asarray(sampled[0])})["actions"]
+        labels = np.asarray(disk["actions"])
+        if np.shape(reference) != ACTION_SHAPE or labels.shape != ACTION_SHAPE:
+            raise ValueError(f"RW{WARMUP_RW_ID:03d} offset={offset} 的离线动作及标签须为 {ACTION_SHAPE}")
         delta = np.abs(online - reference)
         # 离线标签取自执行段 q_des / width_cmd，末尾沿用建库对 20 步动作块的填充。
-        label_error = np.abs(online - disk["actions"])
+        label_error = np.abs(online - labels)
         a0_error = np.abs(online[0] - data["state"][t])
         joint_max, grip_max = float(delta[:, :7].max()), float(delta[:, 7].max())
         # replay_yi43 只量差值。特征沿用 check_jia/check_yi，动作给出绝对指令域的容差。

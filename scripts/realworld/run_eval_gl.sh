@@ -13,6 +13,10 @@ port=$4
 root=/nfs/turbo/coe-chaijy-unreplicated/hongzefu/motionmem-data-collect
 environment=$root/rw_env
 
+if [[ ! $expected_job =~ ^[0-9]+$ ]]; then
+    echo "GL_EVAL=FAIL 作业号须为数字" >&2
+    exit 2
+fi
 case "$model" in
     jia)
         config=mme_vla_suite_rw_jia
