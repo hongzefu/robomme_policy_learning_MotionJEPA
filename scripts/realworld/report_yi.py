@@ -1,4 +1,4 @@
-"""从动作数组复算乙模型开环验证，生成 25K／30K 对照表和图。"""
+"""从动作数组复算乙模型开环验证，生成存档对照表和图。"""
 
 import argparse
 import csv
@@ -10,6 +10,7 @@ import numpy as np
 
 RUNS = ((25000, "run25"), (30000, "run30"))
 RUN5 = (5000, "run5")
+ALL_RUNS = (RUN5, (10000, "run10"), (15000, "run15"), (20000, "run20"), *RUNS)
 SPLITS = ("val", "train")
 STRIDE = 16
 HORIZON = 20
@@ -207,7 +208,7 @@ def plot_curve(plt, out, summary, runs):
 
 def plot_lights(plt, out, lights, runs):
     matrix = [[row[f"val_action_mse_{step}"] for step, _ in runs] for row in lights]
-    fig, ax = plt.subplots(figsize=(5.5, 7))
+    fig, ax = plt.subplots(figsize=(max(5.5, 1.1 * len(runs) + 2.5), 7))
     image = ax.imshow(matrix, cmap="viridis", interpolation="nearest", aspect="auto")
     ax.set_xticks(range(len(runs)), [f"{step // 1000}K" for step, _ in runs])
     ax.set_yticks(range(len(lights)), [f"{r['light_group']} · #{r['val_rw_id']}" for r in lights])
@@ -226,9 +227,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--include-5k", action="store_true")
+    sets = parser.add_mutually_exclusive_group()
+    sets.add_argument("--include-5k", action="store_true")
+    sets.add_argument("--all-checkpoints", action="store_true")
     args = parser.parse_args()
-    runs = (RUN5, *RUNS) if args.include_5k else RUNS
+    runs = RUNS
+    if args.all_checkpoints:
+        runs = ALL_RUNS
+    elif args.include_5k:
+        runs = (RUN5, *RUNS)
     episodes, chunk_count = load_episodes(args.input, runs)
     summary, lights = summarize(episodes, runs), summarize_lights(episodes, runs)
 
