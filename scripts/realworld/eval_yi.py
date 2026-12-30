@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""按 16 步间隔回放真实观测，评估乙模型的动作预测。"""
+"""按 16 步间隔回放真实观测，评估甲或乙模型的动作预测。"""
 from __future__ import annotations
 
 import argparse
@@ -53,9 +53,10 @@ def raw_episode(root, e):
     return actions
 
 
-def input_checks(root, ds, orig_view, by_id):
-    from mme_vla_suite.datastore import motion_store as ms
+def input_checks(root, ds, orig_view, by_id, motion_enabled):
     from mme_vla_suite.shared.sampling import even_sampling_indices
+    if motion_enabled:
+        from mme_vla_suite.datastore import motion_store as ms
     e = by_id[25]
     with h5py.File(root / "h5" / e["h5_file"], "r") as f:
         ep = f[f"episode_{e['raw_ep_idx']}"]
@@ -65,9 +66,10 @@ def input_checks(root, ds, orig_view, by_id):
             for key, cam in (("image", "front_rgb"), ("wrist_image", "wrist_rgb")):
                 assert np.array_equal(item[key], ep[f"timestep_{t}/obs/{cam}"][()])
             assert max(even_sampling_indices(t, ds._max_frames)) <= t
-            _, times = ms.visible_motion_rows(ds._motion_entries[e["global_episode_idx"]], t)
-            # 演示窗在执行之前均已知，执行窗须完整到达。
-            assert all(x < e["exec_start_idx"] or x + 32 <= t for x in times)
+            if motion_enabled:
+                _, times = ms.visible_motion_rows(ds._motion_entries[e["global_episode_idx"]], t)
+                # 演示窗在执行之前均已知，执行窗须完整到达。
+                assert all(x < e["exec_start_idx"] or x + 32 <= t for x in times)
     e = by_id[28]
     idx = e["exec_sample_offset"] + 16
     row = np.flatnonzero(orig_view.sample_id == idx)
@@ -170,6 +172,18 @@ def evaluate_episode(root, episode, split, step, args, ds, transformed, unnormal
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", choices=("rw_yi_swap_e2e8", "mme_vla_suite_rw_jia"),
+                        default="rw_yi_swap_e2e8")
+    parser.add_argument("--root", type=pathlib.Path, required=True)
+    parser.add_argument("--ckpt", type=pathlib.Path, required=True)
+    parser.add_argument("--steps", type=int, required=True, choices=(5000, 10000, 15000, 20000, 25000, 30000))
+    parser.add_argument("--smoke-id", type=int, choices=(25,))
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--batch", type=int, default=1, choices=(1,))
+    parser.add_argument("--out", type=pathlib.Path, required=True)
+    args = parser.parse_args()
+
     import jax.numpy as jnp
     import flax.nnx as nnx
     import openpi.models.model as model_lib
@@ -184,31 +198,28 @@ def main():
     from mme_vla_suite.training.framesamp_dataset import FrameSampDataset
     from mme_vla_suite.training.realworld_view import load_view, norm_stats_sha256
 
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--root", type=pathlib.Path, required=True)
-    parser.add_argument("--ckpt", type=pathlib.Path, required=True)
-    parser.add_argument("--steps", type=int, required=True, choices=(5000, 10000, 15000, 20000, 25000, 30000))
-    parser.add_argument("--smoke-id", type=int, choices=(25,))
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--batch", type=int, default=1, choices=(1,))
-    parser.add_argument("--out", type=pathlib.Path, required=True)
-    args = parser.parse_args()
-
     root, run, step = args.root.resolve(), args.ckpt.resolve(), args.steps
     ckpt = run / str(step)
     manifest = load_manifest(root / "manifest.json")
     if manifest["sha256"] != MANIFEST_SHA:
         raise ValueError("数据清单指纹不同")
     by_id = {e["rw_id"]: e for e in manifest["episodes"]}
-    history, enabled = _load_resolved_snapshot(run)
-    if not enabled:
-        raise ValueError("存档未启用 motion")
-    base = get_config("rw_yi_swap_e2e8")
+    motion_enabled = args.config == "rw_yi_swap_e2e8"
+    if motion_enabled:
+        history, enabled = _load_resolved_snapshot(run)
+        if not enabled:
+            raise ValueError("存档未启用 motion")
+    else:
+        from mme_vla_suite.models.config.utils import get_history_config
+        from train_jia import HISTORY_CONFIG
+        history = get_history_config(HISTORY_CONFIG[args.config])
+    base = get_config(args.config)
     model_cfg = dataclasses.replace(base.model, history_config=history, use_history=True)
     data_factory = dataclasses.replace(base.data, view_path=str(root / "view_orig.json"),
         assets=dataclasses.replace(base.data.assets, assets_dir=str(root / "norm")))
     default_dc = data_factory.create(base.assets_dirs, model_cfg)
-    provenance = json.loads((run / "motion_provenance.json").read_text())
+    if motion_enabled:
+        provenance = json.loads((run / "motion_provenance.json").read_text())
     stats = checkpoints.load_norm_stats(ckpt / "assets", default_dc.asset_id)
     digest = norm_stats_sha256(stats)
     if digest != NORM_SHA or digest != norm_stats_sha256(default_dc.norm_stats):
@@ -216,21 +227,22 @@ def main():
     dc = dataclasses.replace(default_dc, norm_stats=stats)
     ds = FrameSampDataset(str(root / "framesamp"), dc, history, HORIZON,
         source_root=str(root / "source"), manifest_path=str(root / "manifest.json"),
-        view_path=dc.realworld_view, motion_root=str(root / "motion_wan" / "store"))
+        view_path=dc.realworld_view, motion_root=str(root / "motion_wan" / "store") if motion_enabled else None)
     try:
-        if ds._motion_meta.provenance.get("vae") != provenance.get("vae"):
+        if motion_enabled and ds._motion_meta.provenance.get("vae") != provenance.get("vae"):
             raise ValueError("motion 表和存档 VAE 来源不同")
         orig_view = ds._view
         swap_view = load_view(root / "view_swap.json", manifest)
         selected = select(manifest, swap_view, json.loads((root / "holdout.json").read_text()))
         ds._view = None
-        input_checks(root, ds, orig_view, by_id)
+        input_checks(root, ds, orig_view, by_id, motion_enabled)
         transformed = transform_dataset(ds, dc)
         unnormalize = transforms.Unnormalize(stats, use_quantiles=dc.use_quantile_norm)
         params = model_lib.restore_params(ckpt / "params", dtype=jnp.bfloat16)
         model = model_cfg.load(params, remove_extra_params=False)
         _assert_param_tree_exact(model, params)
-        check_e2e_provenance(history.motion, provenance, nnx.state(model, nnx.Param), run)
+        if motion_enabled:
+            check_e2e_provenance(history.motion, provenance, nnx.state(model, nnx.Param), run)
         sample_fn = nnx_utils.module_jit(model.sample_actions)
         print(f"RESTORE=PASS step={step} norm_sha256={digest} manifest_sha256={MANIFEST_SHA} ckpt={ckpt}",
               flush=True)

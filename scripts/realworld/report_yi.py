@@ -1,4 +1,4 @@
-"""从动作数组复算乙模型开环验证，生成存档对照表和图。"""
+"""从动作数组复算开环验证，生成汇总表和图。"""
 
 import argparse
 import csv
@@ -158,17 +158,20 @@ def summarize(episodes, runs):
 
 def summarize_lights(episodes, runs):
     results = []
+    steps = {step for step, _ in runs}
+    first_step = runs[0][0]
     for group in GROUPS:
-        val = episodes[25000, "val", group]
-        train = episodes[25000, "train", group]
+        val = episodes[first_step, "val", group]
+        train = episodes[first_step, "train", group]
         result = dict(light_group=group, val_rw_id=val["rw_id"], train_rw_id=train["rw_id"],
                       target=val["target"], count=val["count"])
         for split in SPLITS:
             for step, _ in runs:
                 result[f"{split}_action_mse_{step}"] = episodes[step, split, group]["action_mse"]
-            result[f"{split}_mse_improvement"] = (result[f"{split}_action_mse_25000"]
-                                                   - result[f"{split}_action_mse_30000"])
-            if RUN5 in runs:
+            if {25000, 30000} <= steps:
+                result[f"{split}_mse_improvement"] = (result[f"{split}_action_mse_25000"]
+                                                       - result[f"{split}_action_mse_30000"])
+            if {5000, 25000, 30000} <= steps:
                 initial = result[f"{split}_action_mse_5000"]
                 for step in (25000, 30000):
                     result[f"{split}_mse_improvement_5000_to_{step}"] = initial - result[f"{split}_action_mse_{step}"]
@@ -183,7 +186,7 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def plot_curve(plt, out, summary, runs):
+def plot_curve(plt, out, summary, runs, model_name):
     means = {(row["split"], row["step"]): row["action_mse"] for row in summary}
     steps = [step for step, _ in runs]
     fig, ax = plt.subplots(figsize=(7, 4))
@@ -199,6 +202,8 @@ def plot_curve(plt, out, summary, runs):
     ax.set_xticks(steps, [f"{step // 1000}K" for step in steps])
     ax.set_ylabel("Normalized action MSE")
     ax.set_xlabel("Checkpoint")
+    if model_name:
+        ax.set_title(model_name)
     ax.margins(x=.18, y=.25)
     ax.grid(axis="y", alpha=.23)
     ax.legend()
@@ -206,13 +211,15 @@ def plot_curve(plt, out, summary, runs):
     plt.close(fig)
 
 
-def plot_lights(plt, out, lights, runs):
+def plot_lights(plt, out, lights, runs, model_name):
     matrix = [[row[f"val_action_mse_{step}"] for step, _ in runs] for row in lights]
     fig, ax = plt.subplots(figsize=(max(5.5, 1.1 * len(runs) + 2.5), 7))
     image = ax.imshow(matrix, cmap="viridis", interpolation="nearest", aspect="auto")
     ax.set_xticks(range(len(runs)), [f"{step // 1000}K" for step, _ in runs])
     ax.set_yticks(range(len(lights)), [f"{r['light_group']} · #{r['val_rw_id']}" for r in lights])
     ax.set_ylabel("Light group · held-out recording")
+    if model_name:
+        ax.set_title(model_name)
     for y, row in enumerate(matrix):
         for x, value in enumerate(row):
             r, g, b, _ = image.cmap(image.norm(value))
@@ -230,9 +237,16 @@ def main():
     sets = parser.add_mutually_exclusive_group()
     sets.add_argument("--include-5k", action="store_true")
     sets.add_argument("--all-checkpoints", action="store_true")
+    sets.add_argument("--single-step", type=int, choices=tuple(step for step, _ in ALL_RUNS),
+                      help="read <input>/<step> from one evaluation run")
+    parser.add_argument("--model-name", help="model name shown in plot titles")
     args = parser.parse_args()
     runs = RUNS
-    if args.all_checkpoints:
+    if args.single_step is not None:
+        if not args.model_name:
+            parser.error("--single-step requires --model-name")
+        runs = ((args.single_step, ""),)
+    elif args.all_checkpoints:
         runs = ALL_RUNS
     elif args.include_5k:
         runs = (RUN5, *RUNS)
@@ -246,8 +260,8 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     write_csv(args.out / "summary.csv", summary)
     write_csv(args.out / "lights.csv", lights)
-    plot_curve(plt, args.out, summary, runs)
-    plot_lights(plt, args.out, lights, runs)
+    plot_curve(plt, args.out, summary, runs, args.model_name)
+    plot_lights(plt, args.out, lights, runs, args.model_name)
     print(f"REPORT=PASS rows={len(episodes)} chunks={chunk_count}", flush=True)
 
 
